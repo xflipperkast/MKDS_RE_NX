@@ -4,7 +4,16 @@
 
 [Install](#install) · [Controls](#controls-and-settings) · [Multiplayer](#multiplayer) · [Mods](#mods) · [Build](#build-from-source)
 
-![Widescreen racing on Cliffside Sand Slide with standings, lap time, and the course map visible](docs/screenshots/widescreen-race.jpg)
+![Vanilla Figure-8 Circuit in widescreen with standings, lap time, and the course map visible](docs/screenshots/vanilla-widescreen-race.jpg)
+
+<details>
+<summary>More Vanilla screenshots</summary>
+
+| Original title screen | DS bottom screen during a race |
+| --- | --- |
+| ![Vanilla Mario Kart DS title and main menu in the large-top layout](docs/screenshots/vanilla-title.jpg) | ![Figure-8 Circuit standings and course map on the DS bottom screen](docs/screenshots/vanilla-bottom-screen.jpg) |
+
+</details>
 
 ## Install
 
@@ -66,6 +75,8 @@ Each mod has its own save in the `Mods` folder. The port loads one patch at a ti
 (please note that not all .xdelta mods work out of the box. make an issue if they do NOT work)
 
 ### CTGP Nitro 1.1.0 (Europe)
+
+![CTGP Nitro widescreen race on Cliffside Sand Slide with an alternate Mario skin](docs/screenshots/widescreen-race.jpg)
 
 | Alternate character skins | Custom cup selection |
 | --- | --- |
