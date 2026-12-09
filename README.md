@@ -1,5 +1,6 @@
 # MKDS_RE_NX
-
+[![Switch](https://img.shields.io/badge/Nintendo_Switch-Homebrew-E60012?style=for-the-badge&logo=nintendoswitch&logoColor=white)](#)
+[![Ko-fi](https://img.shields.io/badge/Support_on_Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/flippyy)
 **Mario Kart DS, running natively on Nintendo Switch.** Race in widescreen, play with up to four people on one console, or take on CTGP Nitro’s extra cups and courses.
 
 [Install](#install) · [Controls](#controls-and-settings) · [Multiplayer](#multiplayer) · [Mods](#mods) · [Build](#build-from-source)
