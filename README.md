@@ -89,7 +89,7 @@ Each mod has its own save in the `Mods` folder. The port loads one patch at a ti
 - **Two character skin pages** at character select. Press **L/R** to switch. The selected skin carries through to race portraits, standings, and map icons.
 - **Course music** plays through the native sound engine. The original cups, Mirror, characters, karts, and mission levels are unlocked from the start.
 
-Custom cup results last for the current session. CTGP-specific additions are limited to the modes above. Time Trials, Switch-to-Switch LAN, Nintendo WFC, and course-specific DS scripts are outside that support.
+Custom cup results last for the current session. CTGP-specific additions are limited to the modes above. Nintendo WFC, and course-specific DS scripts are outside that support.
 
 ## Build from source
 
