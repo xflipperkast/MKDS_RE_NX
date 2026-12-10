@@ -37,11 +37,6 @@ static void set_race_camera(float aspect) {
     guest_set_language(aspect > DS_SCREEN_ASPECT ? 0x201 : 1);
 }
 
-static bool has_race_bottom_panel(const FrameSnapshot *frame) {
-    // The lower screen enables BG0 for the pause menu and BG1 for results.
-    return gpu2d_engine_a_on_top(frame) && (frame->io[0x1001] & 3) != 0;
-}
-
 static void pace_game_frame(const FrameSnapshot *frame) {
     // Let the GPU start while there is still time before the next game tick.
     // Hold early frames to a steady deadline so variable draw cost does not
@@ -337,21 +332,17 @@ static uint64_t game_buttons(PadState *pad) {
     return mapped;
 }
 
-static bool minimap_held(PadState *pad) {
-    uint64_t click = padGetStyleSet(pad) == HidNpadStyleTag_NpadJoyRight ? HidNpadButton_StickR : HidNpadButton_StickL;
-    return (padGetButtons(pad) & click) != 0;
-}
-
-static uint64_t settings_chord(uint32_t style, int shortcut) {
-    if (style == HidNpadStyleTag_NpadJoyLeft) return HidNpadButton_Minus | HidNpadButton_StickL;
-    if (style == HidNpadStyleTag_NpadJoyRight) return HidNpadButton_Plus | HidNpadButton_StickR;
-    static const uint64_t chords[] = {
-        [SETTINGS_MINUS_LEFT] = HidNpadButton_Minus | HidNpadButton_StickL,
-        [SETTINGS_MINUS_RIGHT] = HidNpadButton_Minus | HidNpadButton_StickR,
-        [SETTINGS_MINUS_X] = HidNpadButton_Minus | HidNpadButton_X,
-        [SETTINGS_PLUS_MINUS] = HidNpadButton_Plus | HidNpadButton_Minus,
-    };
-    return chords[shortcut];
+static uint64_t controller_buttons(uint64_t raw, uint64_t menu_buttons, enum SwitchController controller) {
+    if (controller == CONTROLLER_FULL) return raw & switch_bindable_buttons(controller);
+    // Name the four face positions as printed on the right Joy-Con.
+    uint64_t held = menu_buttons & (HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_Up |
+                                   HidNpadButton_Down | HidNpadButton_L | HidNpadButton_R | HidNpadButton_Plus);
+    if (menu_buttons & HidNpadButton_A) held |= HidNpadButton_X;
+    if (menu_buttons & HidNpadButton_B) held |= HidNpadButton_A;
+    if (menu_buttons & HidNpadButton_X) held |= HidNpadButton_Y;
+    if (menu_buttons & HidNpadButton_Y) held |= HidNpadButton_B;
+    if (raw & (HidNpadButton_StickL | HidNpadButton_StickR)) held |= HidNpadButton_StickL;
+    return held;
 }
 
 typedef struct MinimapInput {
@@ -371,36 +362,13 @@ static void update_minimap_input(MinimapInput *map, bool held, uint64_t now, uin
     map->held = held;
 }
 
-static void read_input(PortInput *input, uint64_t held, const int layout[8], int width, int height,
+static void read_input(PortInput *input, uint16_t buttons, bool turbo_pressed, const int layout[8], int width, int height,
                        const SwitchOptions *options, bool driving, bool allow_cheats) {
-    static const struct { uint64_t host; uint16_t game; } buttons[] = {
-        {HidNpadButton_A, PAD_A}, {HidNpadButton_B, PAD_B},
-        {HidNpadButton_X, PAD_X}, {HidNpadButton_Y, PAD_Y},
-        {HidNpadButton_Plus, PAD_START}, {HidNpadButton_Minus, PAD_SELECT},
-        {HidNpadButton_L, PAD_L}, {HidNpadButton_R, PAD_R},
-        {HidNpadButton_Left | HidNpadButton_StickLLeft, PAD_LEFT},
-        {HidNpadButton_Right | HidNpadButton_StickLRight, PAD_RIGHT},
-        {HidNpadButton_Up | HidNpadButton_StickLUp, PAD_UP},
-        {HidNpadButton_Down | HidNpadButton_StickLDown, PAD_DOWN},
-    };
     *input = (PortInput) {0};
     input->kart_bounce = options->value[OPTION_KART_BOUNCE] != 0;
     input->first_person = options->value[OPTION_FIRST_PERSON] != 0;
-    for (size_t i = 0; i < sizeof(buttons) / sizeof(*buttons); i++) {
-        if (held & buttons[i].host) input->buttons |= buttons[i].game;
-    }
-    bool turbo_pressed = allow_cheats && options->value[OPTION_TURBO] && (held & HidNpadButton_ZL);
-    if (driving) {
-        if (held & HidNpadButton_ZR) input->buttons |= PAD_R;
-        if ((held & HidNpadButton_ZL) && !turbo_pressed) input->buttons |= PAD_L;
-    }
+    input->buttons = buttons;
     if (driving && options->value[OPTION_AUTO_ACCEL] && !(input->buttons & PAD_B)) input->buttons |= PAD_A;
-    if (driving && options->value[OPTION_SWAP_SHOULDERS]) {
-        uint16_t shoulders = input->buttons & (PAD_L | PAD_R);
-        input->buttons &= ~(PAD_L | PAD_R);
-        if (shoulders & PAD_L) input->buttons |= PAD_R;
-        if (shoulders & PAD_R) input->buttons |= PAD_L;
-    }
     if (allow_cheats) {
         static const struct { enum SwitchOption option; uint32_t flag; } cheats[] = {
             {OPTION_ALWAYS_TURBO, SWITCH_CHEAT_TURBO}, {OPTION_MUSHROOMS, SWITCH_CHEAT_MUSHROOMS},
@@ -692,6 +660,7 @@ int main(int argc, char **argv) {
     unsigned controllers_ready = 0;
     uint64_t blocked_buttons = 0;
     uint64_t previous_buttons = 0;
+    uint64_t previous_controller_buttons[SWITCH_MAX_LOCAL_PLAYERS] = {0};
     bool blocked_touch = false;
     int last_scene = -1;
     const FrameSnapshot *display_frames[SWITCH_MAX_LOCAL_PLAYERS] = {0};
@@ -712,40 +681,60 @@ int main(int argc, char **argv) {
         SDL_PumpEvents();
         uint64_t player_held[SWITCH_MAX_LOCAL_PLAYERS];
         uint64_t all_held = 0;
+        uint16_t player_game[SWITCH_MAX_LOCAL_PLAYERS], all_game = 0;
+        uint64_t capture_buttons = 0;
+        enum SwitchController capture_controller = CONTROLLER_FULL;
+        bool turbo_pressed = false, exit_pressed = false;
         bool menu_shortcut = false, screen_shortcut = false, screen_held = false;
         bool multiplayer_shortcut[SWITCH_MAX_LOCAL_PLAYERS] = {0};
+        bool map_held[SWITCH_MAX_LOCAL_PLAYERS] = {0};
         for (unsigned player = 0; player < SWITCH_MAX_LOCAL_PLAYERS; player++) {
             PadState *pad = &pads[player];
             padUpdate(pad);
             player_held[player] = game_buttons(pad);
             uint32_t style = padGetStyleSet(pad);
-            uint64_t raw = padGetButtons(pad);
-            uint64_t pressed = padGetButtonsDown(pad);
-            uint64_t chord = settings_chord(style, options.value[OPTION_SETTINGS_SHORTCUT]);
-            bool settings_held = (!local_count || player == 0) && (raw & chord) == chord;
-            menu_shortcut |= settings_held && (pressed & chord) != 0;
-            uint64_t screen_button = style == HidNpadStyleTag_NpadJoyLeft ? HidNpadButton_StickL : HidNpadButton_StickR;
-            bool single_joycon = style == HidNpadStyleTag_NpadJoyLeft || style == HidNpadStyleTag_NpadJoyRight;
-            if (!settings_held && (!local_count || player == 0)) {
-                screen_shortcut |= (pressed & screen_button) != 0;
-                screen_held |= (raw & screen_button) != 0;
+            enum SwitchController controller = style == HidNpadStyleTag_NpadJoyLeft || style == HidNpadStyleTag_NpadJoyRight
+                                                   ? CONTROLLER_SIDEWAYS : CONTROLLER_FULL;
+            uint64_t held_buttons = controller_buttons(padGetButtons(pad), player_held[player], controller);
+            uint64_t pressed = held_buttons & ~previous_controller_buttons[player];
+            previous_controller_buttons[player] = held_buttons;
+            bool primary = !local_count || player == 0;
+            bool player_driving = local_count && player ? display_frames[player] && display_frames[player]->driving : driving;
+            uint32_t enabled = CONTROL_GAME_MASK | CONTROL_BIT(CONTROL_SCREEN);
+            if (last_scene == 2) enabled |= CONTROL_BIT(CONTROL_MAP);
+            if (primary) enabled |= CONTROL_BIT(CONTROL_SETTINGS);
+            if (!player && !menu.open) enabled |= CONTROL_BIT(CONTROL_EXIT);
+            if (!local_count && player_driving && options.value[OPTION_TURBO]) enabled |= CONTROL_BIT(CONTROL_TURBO);
+            uint32_t actions = switch_resolve_controls(&options.bindings, controller, held_buttons, enabled, player_driving,
+                                                       options.value[OPTION_SWAP_SHOULDERS]);
+            if (actions & CONTROL_BIT(CONTROL_SETTINGS)) {
+                menu_shortcut |= (pressed & switch_binding(&options.bindings, controller, CONTROL_SETTINGS)) != 0;
             }
-            uint64_t swap_chord = HidNpadButton_StickR;
-            if (style == HidNpadStyleTag_NpadJoyLeft) swap_chord = HidNpadButton_LeftSL | HidNpadButton_LeftSR;
-            if (style == HidNpadStyleTag_NpadJoyRight) swap_chord = HidNpadButton_RightSL | HidNpadButton_RightSR;
-            bool swap_held = (raw & swap_chord) == swap_chord;
-            multiplayer_shortcut[player] = !settings_held && swap_held && (pressed & swap_chord);
-            if (single_joycon && swap_held && last_scene == 2 &&
-                (local_count || (display_frames[0] && display_frames[0]->net))) {
-                player_held[player] &= ~(HidNpadButton_L | HidNpadButton_R);
+            if (actions & CONTROL_BIT(CONTROL_SCREEN)) {
+                bool screen_pressed = (pressed & switch_binding(&options.bindings, controller, CONTROL_SCREEN)) != 0;
+                multiplayer_shortcut[player] = screen_pressed;
+                if (primary) {
+                    screen_shortcut |= screen_pressed;
+                    screen_held = true;
+                }
             }
+            map_held[local_count ? player : 0] |= (actions & CONTROL_BIT(CONTROL_MAP)) != 0;
+            turbo_pressed |= (actions & CONTROL_BIT(CONTROL_TURBO)) != 0;
+            exit_pressed |= (actions & CONTROL_BIT(CONTROL_EXIT)) != 0 &&
+                            (pressed & switch_binding(&options.bindings, controller, CONTROL_EXIT)) != 0;
+            if (!player) {
+                capture_buttons = held_buttons;
+                capture_controller = controller;
+            }
+            player_game[player] = switch_game_controls(actions);
+            all_game |= player_game[player];
             all_held |= player_held[player];
         }
         uint64_t held = local_count ? player_held[0] : all_held;
+        uint16_t game_held = local_count ? player_game[0] : all_game;
         uint64_t down = held & ~previous_buttons;
         previous_buttons = held;
-        uint64_t exit_buttons = HidNpadButton_StickL | HidNpadButton_StickR;
-        if ((padGetButtons(&pads[0]) & exit_buttons) == exit_buttons) break;
+        if (exit_pressed && !controller_setup) break;
         int group_request = guest_group_state(0);
         bool wireless_play = display_frames[0] && display_frames[0]->net;
         bool multiplayer = local_count || wireless_play || group_request != SWITCH_GROUP_IDLE;
@@ -842,24 +831,24 @@ int main(int argc, char **argv) {
             if (finish_setup && !local_count) switch_lan_start();
             guest_set_group_state(0, local_count || lan_host ? SWITCH_GROUP_ACCEPTED : SWITCH_GROUP_IDLE);
             controller_setup = false;
-            blocked_buttons = all_held;
+            blocked_buttons = game_held;
             previous_buttons = held;
             blocked_touch = true;
             continue;
         }
-        bool toggle_menu = !controller_setup && (menu_shortcut || (menu.open && (down & HidNpadButton_B)));
+        bool toggle_menu = !controller_setup && !menu.binding && (menu_shortcut || (menu.open && (down & HidNpadButton_B)));
         if (toggle_menu) {
             menu.open = !menu.open;
             if (menu.open) {
                 switch_mod_scan(&mods, data_directory);
-                switch_menu_input(&menu, &options, 0, mods.count, multiplayer);
+                switch_menu_input(&menu, &options, 0, capture_buttons, capture_controller, mods.count, multiplayer);
                 *input = (PortInput) {0};
                 guest_input_set(input);
                 guest_set_paused(true);
                 for (unsigned player = 1; player < local_count; player++) guest_local_pause(player, true);
                 if (have_frame) SDL_PauseAudioDevice(device, 1);
             } else {
-                blocked_buttons = held;
+                blocked_buttons = game_held;
                 for (unsigned player = 1; player < local_count; player++) suppress_local_input[player] = true;
                 blocked_touch = true;
                 if (menu.dirty) {
@@ -874,7 +863,8 @@ int main(int argc, char **argv) {
                 fps = -1;
             }
         } else if (menu.open) {
-            enum SwitchOption changed = switch_menu_input(&menu, &options, down, mods.count, multiplayer);
+            enum SwitchOption changed = switch_menu_input(&menu, &options, down, capture_buttons,
+                                                          capture_controller, mods.count, multiplayer);
             if (changed == OPTION_MOD_SELECT) {
                 const char *name = menu.row ? mods.files[menu.row - 1] : "";
                 if (!strcasecmp(name, options.active_mod)) name = "";
@@ -950,8 +940,23 @@ int main(int argc, char **argv) {
         bool wide_race = camera_aspect > DS_SCREEN_ASPECT && last_scene == 2 && !local_count && !wireless_play &&
                          group_request == SWITCH_GROUP_IDLE;
         bool wide_two_player = race_grid && local_count == 2;
-        bool player_panels = wide_two_player && (has_race_bottom_panel(display_frames[0]) ||
-                                                 has_race_bottom_panel(display_frames[1]));
+        unsigned race_panels[SWITCH_MAX_LOCAL_PLAYERS] = {0};
+        unsigned visible_race_panels = 0;
+        for (unsigned player = 0; player < (local_count ? local_count : 1); player++) {
+            race_panels[player] = gpu2d_race_panel_layers(display_frames[player]);
+            visible_race_panels |= race_panels[player];
+        }
+        bool player_panels = wide_two_player && (visible_race_panels & RACE_PANEL_STANDINGS);
+        bool four_player_race = race_grid && local_count == SWITCH_MAX_LOCAL_PLAYERS;
+        int map_mode = options.value[OPTION_MINIMAP];
+        bool peek_bottom[SWITCH_MAX_LOCAL_PLAYERS] = {0};
+        bool any_map_peek = false;
+        if (!menu.open && (!four_player_race || map_mode == MINIMAP_CENTER || map_mode == MINIMAP_HIDDEN)) {
+            for (unsigned player = 0; player < (local_count ? local_count : 1); player++) {
+                peek_bottom[player] = map_held[player] && !race_panels[player];
+                any_map_peek |= peek_bottom[player];
+            }
+        }
         bool show_wide_bottom = wide_race && screen_held && !menu.open;
         bool screen_changed = false;
         bool can_swap = !menu.open && !toggle_menu && !controller_setup;
@@ -972,14 +977,19 @@ int main(int argc, char **argv) {
             screen_changed = true;
         }
         if (screen_changed) blocked_touch = true;
-        bool right_map = wide_two_player && !player_panels && !menu.open &&
+        bool right_map = wide_two_player && !visible_race_panels && !any_map_peek && !menu.open &&
                          !multiplayer_bottom[0] && !multiplayer_bottom[1];
         if (local_count) {
             switch_local_layout(local_count, race_grid, player_panels, width, height, layouts);
             for (unsigned player = 0; player < local_count; player++) {
-                if (multiplayer_bottom[player]) switch_show_bottom_in_view(layouts[player]);
+                if (multiplayer_bottom[player] || (race_grid && peek_bottom[player]) ||
+                    (race_grid && (race_panels[player] & RACE_PANEL_STANDINGS) && !layouts[player][6])) {
+                    switch_show_bottom_in_view(layouts[player]);
+                } else if (race_grid && !player_panels && race_panels[player] == RACE_PANEL_CHOICES) {
+                    switch_show_race_panel(layouts[player], true);
+                }
             }
-        } else if (show_wide_bottom) {
+        } else if (show_wide_bottom || peek_bottom[0]) {
             switch_screen_layout(LAYOUT_BOTTOM_ONLY, width, height, layouts[0]);
         } else if (wide_race) {
             const int fullscreen[8] = {0, 0, width, height};
@@ -990,23 +1000,25 @@ int main(int argc, char **argv) {
                 switch_screen_layout(layouts[0][2] ? LAYOUT_BOTTOM_ONLY : LAYOUT_TOP_ONLY, width, height, layouts[0]);
             }
         }
+        if (!local_count && !menu.open && race_panels[0] && layouts[0][2] > 0 && !layouts[0][6]) {
+            switch_show_race_panel(layouts[0], race_panels[0] == RACE_PANEL_CHOICES);
+        }
         bool solo_fullscreen_race = last_scene == 2 && !multiplayer && !menu.open && layouts[0][2] > 0 && !layouts[0][6];
         bool solo_race_hud = solo_fullscreen_race && options.value[OPTION_SOLO_RACE_HUD];
         bool small_race_timer = solo_fullscreen_race && options.value[OPTION_SMALL_RACE_TIMER] &&
                                 display_frames[0] && display_frames[0]->race_lap;
         bool needs_solo_race_hud = solo_race_hud || small_race_timer;
 
-        bool four_player_race = race_grid && local_count == SWITCH_MAX_LOCAL_PLAYERS;
-        int map_mode = options.value[OPTION_MINIMAP];
-        bool center_map = four_player_race && map_mode == MINIMAP_CENTER && !menu.open && !multiplayer_bottom[0];
+        bool center_map = four_player_race && map_mode == MINIMAP_CENTER && !menu.open &&
+                          !visible_race_panels && !any_map_peek && !multiplayer_bottom[0];
         uint64_t now = SDL_GetPerformanceCounter();
         bool show_minimap[SWITCH_MAX_LOCAL_PLAYERS] = {0};
         if (four_player_race && map_mode != MINIMAP_CENTER) {
             for (unsigned player = 0; player < local_count; player++) {
-                bool held_map = minimap_held(&pads[player]);
+                bool held_map = map_held[player];
                 if (map_mode != MINIMAP_HOLD_OR_PIN) {
                     minimaps[player].full_course = map_mode == MINIMAP_ALWAYS;
-                    show_minimap[player] = !menu.open && !multiplayer_bottom[player] &&
+                    show_minimap[player] = !menu.open && layouts[player][2] && !race_panels[player] &&
                         (map_mode == MINIMAP_ALWAYS || (map_mode == MINIMAP_HOLD && held_map));
                     continue;
                 }
@@ -1015,7 +1027,8 @@ int main(int argc, char **argv) {
                     minimaps[player].last_press = 0;
                 } else {
                     update_minimap_input(&minimaps[player], held_map, now, counter_hz * 3 / 10);
-                    show_minimap[player] = !multiplayer_bottom[player] && (held_map || minimaps[player].full_course);
+                    show_minimap[player] = layouts[player][2] && !race_panels[player] &&
+                                            (held_map || minimaps[player].full_course);
                 }
             }
         } else {
@@ -1025,15 +1038,16 @@ int main(int argc, char **argv) {
             *input = (PortInput) {0};
             guest_input_set(input);
         } else if (!menu.open) {
-            blocked_buttons &= held;
-            read_input(input, held & ~blocked_buttons, layouts[0], width, height, &options, driving, !local_count);
+            blocked_buttons &= game_held;
+            read_input(input, game_held & ~blocked_buttons, turbo_pressed, layouts[0], width, height, &options,
+                       driving, !local_count);
             if (blocked_touch) {
                 HidTouchScreenState state;
                 blocked_touch = hidGetTouchScreenStates(&state, 1) && state.count > 0;
                 input->touching = false;
             }
             if (center_map || right_map) input->buttons |= SWITCH_MAP_CENTER;
-            else if (four_player_race && !multiplayer_bottom[0])
+            else if (four_player_race && layouts[0][2] && !race_panels[0])
                 input->buttons |= minimaps[0].full_course ? SWITCH_MAP_FULL : SWITCH_MAP_NEARBY;
             else if (needs_solo_race_hud) input->buttons |= SWITCH_MAP_SOLO_HUD;
             guest_input_set(input);
@@ -1041,10 +1055,11 @@ int main(int argc, char **argv) {
                 bool joining = guest_group_state(player) == SWITCH_GROUP_ACCEPTED;
                 suppress_local_input[player] &= player_held[player] != 0;
                 if (joining) input[player] = (PortInput) {0};
-                else read_input(&input[player], suppress_local_input[player] ? 0 : player_held[player],
-                                layouts[player], width, height, &options, driving, false);
+                else read_input(&input[player], suppress_local_input[player] ? 0 : player_game[player], false,
+                                layouts[player], width, height, &options,
+                                display_frames[player] && display_frames[player]->driving, false);
                 if (blocked_touch) input[player].touching = false;
-                if (four_player_race && !center_map && !multiplayer_bottom[player]) {
+                if (four_player_race && !center_map && layouts[player][2] && !race_panels[player]) {
                     input[player].buttons |= minimaps[player].full_course ? SWITCH_MAP_FULL : SWITCH_MAP_NEARBY;
                 }
                 guest_local_input(player, &input[player]);
@@ -1090,8 +1105,8 @@ int main(int argc, char **argv) {
         if (frame) {
             float render_aspect = wide_race || race_grid ? camera_aspect : DS_SCREEN_ASPECT;
             present_set_wide(render_aspect);
-            present_set_bottom_visible(wide_race ? show_wide_bottom || needs_solo_race_hud :
-                                       !race_grid || layouts[0][6] || center_map || right_map || show_minimap[0]);
+            present_set_bottom_visible((!wide_race && !race_grid) || layouts[0][6] || needs_solo_race_hud ||
+                                       center_map || right_map || show_minimap[0]);
             for (unsigned player = 1; player < local_count; player++) {
                 if (!local_frames[player]) continue;
                 local_video[player].set_wide(race_grid ? render_aspect : DS_SCREEN_ASPECT);

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#include <switch.h>
 
 #define LEGACY_SWITCH_DIR "sdmc:/switch/mkds-native"
 
@@ -38,7 +39,6 @@ static const struct { const char *key; int min, max; } ranges[OPTION_COUNT] = {
     [OPTION_MINIMAP] = {"four_player_minimap", MINIMAP_CENTER, MINIMAP_HOLD_OR_PIN},
     [OPTION_AUTO_ACCEL] = {"auto_accelerate", 0, 1},
     [OPTION_SWAP_SHOULDERS] = {"swap_item_drift", 0, 1},
-    [OPTION_SETTINGS_SHORTCUT] = {"settings_shortcut", SETTINGS_MINUS_LEFT, SETTINGS_PLUS_MINUS},
     [OPTION_TURBO] = {"turbo_button", 0, 1},
     [OPTION_ALWAYS_TURBO] = {"always_turbo", 0, 1},
     [OPTION_STAR] = {"permanent_star", 0, 1},
@@ -91,6 +91,23 @@ static void read_resolution(const char *text, int *out, bool split_screen) {
     *out = scale;
 }
 
+static void read_binding(SwitchBindings *bindings, const char *key, const char *value) {
+    char name[64];
+    for (int controller = 0; controller < CONTROLLER_COUNT; controller++) {
+        for (int control = 0; control < CONTROL_COUNT; control++) {
+            snprintf(name, sizeof(name), "bind_%s_%s", switch_controller_keys[controller], switch_control_keys[control]);
+            if (strcmp(name, key)) continue;
+            char *end;
+            errno = 0;
+            uint64_t bits = strtoull(value, &end, 16);
+            if (!errno && end != value && !end[strspn(end, " \t\r\n")] &&
+                ((bits == SWITCH_BINDING_UNBOUND && control != CONTROL_SETTINGS) ||
+                 !(bits & ~switch_bindable_buttons(controller)))) bindings->chord[controller][control] = bits;
+            return;
+        }
+    }
+}
+
 void switch_options_load(SwitchOptions *options) {
     *options = (SwitchOptions) {.value = {[OPTION_RESOLUTION] = 1, [OPTION_FPS] = 1, [OPTION_VOLUME] = 100,
         [OPTION_MUSIC] = 100, [OPTION_EFFECTS] = 100, [OPTION_LOCAL_EFFECTS] = 50,
@@ -114,6 +131,7 @@ void switch_options_load(SwitchOptions *options) {
         f = fopen(path, "r");
     }
     if (!f) return;
+    int legacy_shortcut = 0;
     while (fgets(line, sizeof(line), f)) {
         size_t length = strcspn(line, "\r\n");
         if (!line[length] && !feof(f)) {
@@ -124,6 +142,14 @@ void switch_options_load(SwitchOptions *options) {
         char *value = strchr(line, '=');
         if (!value) continue;
         *value++ = '\0';
+        if (!strncmp(line, "bind_", 5)) {
+            read_binding(&options->bindings, line, value);
+            continue;
+        }
+        if (!strcmp(line, "settings_shortcut")) {
+            read_value(value, 0, 3, &legacy_shortcut);
+            continue;
+        }
         if (!strcmp(line, "active_mod")) {
             value[strcspn(value, "\r\n")] = '\0';
             if (switch_mod_name_valid(value) || !*value) strcpy(options->active_mod, value);
@@ -141,15 +167,32 @@ void switch_options_load(SwitchOptions *options) {
         }
     }
     fclose(f);
+    static const uint64_t legacy_chords[] = {
+        0, HidNpadButton_Minus | HidNpadButton_StickR, HidNpadButton_Minus | HidNpadButton_X,
+        HidNpadButton_Plus | HidNpadButton_Minus,
+    };
+    if (!options->bindings.chord[CONTROLLER_FULL][CONTROL_SETTINGS]) {
+        options->bindings.chord[CONTROLLER_FULL][CONTROL_SETTINGS] = legacy_chords[legacy_shortcut];
+    }
 }
 
 bool switch_options_save(const SwitchOptions *options) {
-    char data[1536 + SWITCH_MOD_NAME_SIZE];
+    char data[1536 + SWITCH_MOD_NAME_SIZE + CONTROLLER_COUNT * CONTROL_COUNT * 64];
     size_t written = 0;
     for (int i = 0; i < OPTION_COUNT; i++) {
         int n = snprintf(data + written, sizeof(data) - written, "%s=%d\n", ranges[i].key, options->value[i]);
         if (n < 0 || (size_t) n >= sizeof(data) - written) return false;
         written += n;
+    }
+    for (int controller = 0; controller < CONTROLLER_COUNT; controller++) {
+        for (int control = 0; control < CONTROL_COUNT; control++) {
+            uint64_t chord = options->bindings.chord[controller][control];
+            if (!chord) continue;
+            int n = snprintf(data + written, sizeof(data) - written, "bind_%s_%s=%llx\n",
+                             switch_controller_keys[controller], switch_control_keys[control], (unsigned long long) chord);
+            if (n < 0 || (size_t) n >= sizeof(data) - written) return false;
+            written += n;
+        }
     }
     int n = snprintf(data + written, sizeof(data) - written, "active_mod=%s\n", options->active_mod);
     if (n < 0 || (size_t) n >= sizeof(data) - written) return false;
@@ -171,6 +214,21 @@ static void fit_screen(int r[4], int x, int y, int w, int h) {
 void switch_show_bottom_in_view(int rectangles[8]) {
     fit_screen(rectangles + 4, rectangles[0], rectangles[1], rectangles[2], rectangles[3]);
     memset(rectangles, 0, 4 * sizeof(*rectangles));
+}
+
+void switch_show_race_panel(int rectangles[8], bool pause_buttons) {
+    int *panel = rectangles + 4;
+    if (pause_buttons) {
+        int top = rectangles[3] * 58 / 100;
+        fit_screen(panel, rectangles[0], rectangles[1] + top, rectangles[2], rectangles[3] * 40 / 100);
+        return;
+    }
+    int inset = rectangles[3] / 40;
+    int width = rectangles[2] / 2 - inset;
+    int height = rectangles[3] * 2 / 3;
+    fit_screen(panel, 0, 0, width, height);
+    panel[0] = rectangles[0] + rectangles[2] - panel[2] - inset;
+    panel[1] = rectangles[1] + (rectangles[3] - panel[3]) / 2;
 }
 
 static void display_layout(int mode, int gap, int width, int height, int rectangles[8]) {

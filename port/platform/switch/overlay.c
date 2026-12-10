@@ -244,12 +244,13 @@ static const struct { const char *title; enum SwitchOption first; int count; } p
     {"Display", OPTION_RESOLUTION, OPTION_VOLUME - OPTION_RESOLUTION},
     {"Audio", OPTION_VOLUME, OPTION_FPS - OPTION_VOLUME},
     {"Controls & HUD", OPTION_FPS, OPTION_TURBO - OPTION_FPS},
+    {"Controller", OPTION_COUNT, CONTROL_COUNT + 1},
     {"Kart cheats", OPTION_TURBO, OPTION_MUSHROOMS - OPTION_TURBO},
     {"Item cheats", OPTION_MUSHROOMS, OPTION_PLAYER_SIZE - OPTION_MUSHROOMS},
     {"Character cheats", OPTION_PLAYER_SIZE, OPTION_COUNT - OPTION_PLAYER_SIZE},
     {"Mods", OPTION_COUNT, 0},
 };
-enum { PAGE_COUNT = sizeof(pages) / sizeof(*pages), PAGE_MODS = PAGE_COUNT - 1, VISIBLE_ROWS = 5 };
+enum { PAGE_COUNT = sizeof(pages) / sizeof(*pages), PAGE_CONTROLLER = 3, PAGE_MODS = PAGE_COUNT - 1, VISIBLE_ROWS = 5 };
 
 static const struct { const char *name, *detail; } rows[OPTION_COUNT] = {
     [OPTION_RESOLUTION] = {"3D resolution", "Internal resolution of the 3D renderer"},
@@ -272,8 +273,7 @@ static const struct { const char *name, *detail; } rows[OPTION_COUNT] = {
     [OPTION_MINIMAP] = {"Four-player minimap", "Choose a shared center map or individual overlays"},
     [OPTION_AUTO_ACCEL] = {"Auto accelerate", "Hold acceleration while driving unless braking"},
     [OPTION_SWAP_SHOULDERS] = {"Swap item and drift", "Reverse the shoulder buttons while driving"},
-    [OPTION_SETTINGS_SHORTCUT] = {"Open Settings", "Single Joy-Con: Minus/Plus + stick click"},
-    [OPTION_TURBO] = {"Turbo button", "Use ZL for repeating boosts instead of items"},
+    [OPTION_TURBO] = {"Turbo button", "Enable the Turbo binding from the Controller tab"},
     [OPTION_ALWAYS_TURBO] = {"Always turbo", "Boost again when the current one ends"},
     [OPTION_STAR] = {"Permanent star", "Renew star power while racing"},
     [OPTION_OFFROAD] = {"No terrain slowdown", "Maintain speed on slower ground"},
@@ -305,8 +305,30 @@ static const struct { const char *name, *detail; } rows[OPTION_COUNT] = {
     [OPTION_GHOST_RACERS] = {"Drive through racers", "Your kart passes through other racers"},
 };
 
-enum SwitchOption switch_menu_input(OptionMenu *menu, SwitchOptions *options, uint64_t down, int mod_count,
-                                    bool multiplayer) {
+enum SwitchOption switch_menu_input(OptionMenu *menu, SwitchOptions *options, uint64_t down, uint64_t button_input,
+                                    enum SwitchController controller, int mod_count, bool multiplayer) {
+    if (menu->binding) {
+        if (menu->controller != controller) {
+            menu->binding = false;
+            menu->controller = controller;
+            return OPTION_COUNT;
+        }
+        if (!menu->binding_armed) {
+            menu->binding_armed = !button_input;
+        } else if (button_input) {
+            if (__builtin_popcountll(button_input) > __builtin_popcountll(menu->captured_chord)) {
+                menu->captured_chord = button_input;
+            }
+        } else if (menu->captured_chord) {
+            uint64_t chord = menu->captured_chord;
+            menu->binding = false;
+            menu->binding_conflict = !switch_assign_binding(&options->bindings, controller, menu->row, chord);
+            if (!menu->binding_conflict) menu->dirty = true;
+        }
+        return OPTION_COUNT;
+    }
+    menu->controller = controller;
+    if (down) menu->binding_conflict = false;
     if (down & (HidNpadButton_L | HidNpadButton_R)) {
         menu->page = (menu->page + ((down & HidNpadButton_R) ? 1 : PAGE_COUNT - 1)) % PAGE_COUNT;
         menu->row = 0;
@@ -318,6 +340,20 @@ enum SwitchOption switch_menu_input(OptionMenu *menu, SwitchOptions *options, ui
     if (down & (HidNpadButton_Up | HidNpadButton_StickLUp)) menu->row = (menu->row + count - 1) % count;
     if (down & (HidNpadButton_Down | HidNpadButton_StickLDown)) menu->row = (menu->row + 1) % count;
     if (mods) return down & HidNpadButton_A ? OPTION_MOD_SELECT : OPTION_COUNT;
+    if (menu->page == PAGE_CONTROLLER) {
+        if (down & HidNpadButton_A) {
+            if (menu->row == CONTROL_COUNT) {
+                options->bindings = (SwitchBindings) {0};
+                options->value[OPTION_SWAP_SHOULDERS] = 0;
+                menu->dirty = true;
+            } else {
+                menu->binding = true;
+                menu->binding_armed = false;
+                menu->captured_chord = 0;
+            }
+        }
+        return OPTION_COUNT;
+    }
     if (!(down & (HidNpadButton_A | HidNpadButton_Left | HidNpadButton_Right |
                    HidNpadButton_StickLLeft | HidNpadButton_StickLRight))) return OPTION_COUNT;
     enum SwitchOption option = pages[menu->page].first + menu->row;
@@ -334,12 +370,6 @@ static const char *option_text(enum SwitchOption option, int value, char buffer[
         "Top only", "Bottom only", "Bottom inset", "Top inset"};
     static const char *const gaps[] = {"None", "Default", "Narrow", "Medium", "Wide"};
     static const char *const corners[] = {"Top right", "Top left", "Bottom right", "Bottom left"};
-    static const char *const shortcuts[] = {
-        [SETTINGS_MINUS_LEFT] = "Minus + Left stick",
-        [SETTINGS_MINUS_RIGHT] = "Minus + Right stick",
-        [SETTINGS_MINUS_X] = "Minus + X",
-        [SETTINGS_PLUS_MINUS] = "Plus + Minus",
-    };
     static const char *const minimaps[] = {"Shared center map", "Hold only", "Always full map", "Hidden",
                                            "Hold or double-click"};
     static const char *const items[SWITCH_ITEM_CHOICES] = {"Off", "Green shell", "Red shell", "Banana", "Fake item box",
@@ -359,7 +389,6 @@ static const char *option_text(enum SwitchOption option, int value, char buffer[
         case OPTION_SCREEN_GAP: return gaps[value];
         case OPTION_FILTER: return value ? "Smooth" : "Sharp";
         case OPTION_FPS_POSITION: return corners[value];
-        case OPTION_SETTINGS_SHORTCUT: return shortcuts[value];
         case OPTION_MINIMAP: return minimaps[value];
         case OPTION_ITEM_OVERRIDE:
         case OPTION_CPU_ITEM_OVERRIDE:
@@ -454,7 +483,10 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
         }
         label(420, 217, 30, white, pages[menu->page].title);
         bool mod_page = menu->page == PAGE_MODS;
-        if (menu->page >= 3 && !mod_page) label(706, 215, 15, muted, "Solo only. Disabled in Time Trials.");
+        bool controller_page = menu->page == PAGE_CONTROLLER;
+        if (controller_page) label(780, 215, 16, muted,
+                                  menu->controller == CONTROLLER_SIDEWAYS ? "Sideways Joy-Con" : "Full controller");
+        if (menu->page > PAGE_CONTROLLER && !mod_page) label(706, 215, 15, muted, "Solo only. Disabled in Time Trials.");
         int item_count = mod_page ? mods->count + 1 : pages[menu->page].count;
         int scroll = item_count > VISIBLE_ROWS ? menu->row - VISIBLE_ROWS / 2 : 0;
         if (scroll < 0) scroll = 0;
@@ -466,7 +498,7 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
             panel(415, y, 702, 61, 13, selected ? 0x446977ff : 0x202c3dff);
             panel(416, y + 1, 700, 59, 12, selected ? 0x263e4dff : 0x1b2739ff);
             panel(863, y + 10, 234, 41, 10, selected ? 0x152a38ff : 0x111a2aff);
-            char value_buffer[32];
+            char value_buffer[384];
             const char *value;
             if (mod_page) {
                 const char *file = i ? mods->files[i - 1] : "";
@@ -483,6 +515,25 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
                 label(437, y + 46, 15, muted, i ? (active ? "A  Disable and restart" : "A  Enable and restart")
                      : (active ? "Original game" : "A  Return to the original game"));
                 value = active ? "Active" : "Off";
+            } else if (controller_page) {
+                if (i == CONTROL_COUNT) {
+                    label(437, y + 37, 22, white, "Restore default controls");
+                    value = "A  Reset";
+                } else {
+                    label(437, y + 37, 22, white, switch_control_names[i]);
+                    if (selected && menu->binding) {
+                        if (menu->captured_chord) {
+                            switch_describe_chord(menu->controller, menu->captured_chord, value_buffer, sizeof(value_buffer));
+                        } else {
+                            snprintf(value_buffer, sizeof(value_buffer), "%s",
+                                     menu->binding_armed ? "Press buttons" : "Release buttons");
+                        }
+                    } else {
+                        switch_describe_binding(&options->bindings, menu->controller, i,
+                                                options->value[OPTION_SWAP_SHOULDERS], value_buffer, sizeof(value_buffer));
+                    }
+                    value = value_buffer;
+                }
             } else {
                 label(437, y + 25, 22, white, rows[option].name);
                 label(437, y + 46, 15, muted, rows[option].detail);
@@ -493,8 +544,9 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
                 }
                 value = option_text(option, setting, value_buffer);
             }
-            label(980 - text_width(value, 18) / 2, y + 37, 18, selected ? accent : white, value);
-            if (selected && !mod_page) {
+            float value_size = controller_page ? fminf(18, 218.0f * 18 / fmaxf(1, text_width(value, 18))) : 18;
+            label(980 - text_width(value, value_size) / 2, y + 37, value_size, selected ? accent : white, value);
+            if (selected && !mod_page && !controller_page) {
                 label(878, y + 37, 19, accent, "<");
                 label(1073, y + 37, 19, accent, ">");
             }
@@ -505,11 +557,18 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
         }
         if (mod_page && *mods->status) label(420, 577, 16, accent, mods->status);
         else if (mod_page && !mods->count) label(420, 331, 19, muted, "Add .xdelta patches to the Mods folder beside mkds.nds.");
+        if (controller_page && menu->binding_conflict) {
+            label(420, 577, 16, accent, "Choose another combination to keep Open Settings available.");
+        } else if (controller_page && menu->binding) {
+            label(420, 577, 16, accent, "Press buttons together, then release them to save.");
+        }
         rect(162, 583, 956, 1, 0x364459ff);
-        label(163, 617, 19, muted, "L / R   Tabs");
-        label(418, 617, 19, muted, "D-pad   Navigate");
-        label(649, 617, 19, muted, mod_page ? "A   Select" : "A   Change");
-        label(907, 617, 19, accent, "B   Resume");
+        if (!menu->binding) {
+            label(163, 617, 19, muted, "L / R   Tabs");
+            label(418, 617, 19, muted, "D-pad   Navigate");
+            label(649, 617, 19, muted, mod_page ? "A   Select" : controller_page ? "A   Bind" : "A   Change");
+            label(907, 617, 19, accent, "B   Resume");
+        }
     } else {
         for (unsigned player = 0; player < players; player++) {
             const FrameSnapshot *frame = frames[player];
@@ -553,6 +612,11 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
             panel(SWITCH_SHY_GUY_X + 2, SWITCH_SHY_GUY_Y + 2, SWITCH_SHY_GUY_SIZE - 4, SWITCH_SHY_GUY_SIZE - 4, 3,
                   0x315475ff);
             draw_shy_guy_portrait(portrait, SWITCH_SHY_GUY_X + 3, SWITCH_SHY_GUY_Y + 3, SWITCH_SHY_GUY_SIZE - 6);
+            if (selected) {
+                int hint_x = SWITCH_SHY_GUY_X + SWITCH_SHY_GUY_SIZE + 4;
+                panel(hint_x, SWITCH_SHY_GUY_Y + 8, 63, 16, 3, 0x0b1628dc);
+                label(hint_x + 5, SWITCH_SHY_GUY_Y + 20, 10, white, "L/R  Color");
+            }
             if (selected && !preview && layout[2] > 0) {
                 s_x = layout[0];
                 s_y = layout[1];

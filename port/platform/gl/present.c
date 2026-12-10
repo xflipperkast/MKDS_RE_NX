@@ -1102,6 +1102,24 @@ void present_draw_region(const int layout[8], int x, int w, int h) {
     s_drawing_column = false;
     s_view_x = 0;
 }
+
+static bool draw_pause_buttons(const int view[4], const int panel[4], int width, int height) {
+    if (gpu2d_race_panel_layers(s_shown.snap) != RACE_PANEL_CHOICES ||
+        panel[0] < view[0] || panel[1] < view[1] ||
+        panel[0] + panel[2] > view[0] + view[2] || panel[1] + panel[3] > view[1] + view[3]) return false;
+
+    static uint32_t pixels[256 * 192];
+    gpu2d_render_part(s_shown.snap, false, GPU2D_KEEP_BG(0), pixels, NULL, 0);
+    glActiveTexture(GL_TEXTURE0);
+    upload(s_one_tex[ONE_HUD], pixels, 256);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    set_plain(1, 1);
+    draw_quad(panel[0], panel[1], panel[2], panel[3], width, height);
+    glDisable(GL_BLEND);
+    set_plain(0, 1);
+    return true;
+}
 #endif
 
 void present_draw_screens(const int layout[8], int w, int h, float t) {
@@ -1135,6 +1153,9 @@ void present_draw_screens(const int layout[8], int w, int h, float t) {
         float wq = engine_a && !s_shown.software && w3 > w2 ? w3 : w2; // the screen's width in DS pixels
         fit(&layout[screen * 4], wq / 192.0f, r);
         if (s_stretch) memcpy(r, &layout[screen * 4], sizeof(r));
+#ifdef __SWITCH__
+        if (screen && draw_pause_buttons(layout, r, w, h)) continue;
+#endif
         if (s_shown.software) {
             glUseProgram(s_prog_plain);
             glActiveTexture(GL_TEXTURE0);

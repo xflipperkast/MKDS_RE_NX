@@ -48,6 +48,16 @@ void gpu2d_render_split(const FrameSnapshot *f, uint32_t *engine_a_above, uint32
                         uint32_t *engine_b, int margin_a, int margin_b, unsigned keep_b);
 bool gpu2d_engine_a_on_top(const FrameSnapshot *f);
 #ifdef __SWITCH__
+enum { RACE_PANEL_CHOICES = 1, RACE_PANEL_STANDINGS = 2 };
+
+static inline unsigned gpu2d_race_panel_layers(const FrameSnapshot *frame) {
+    if (!frame || frame->scene != 2 || !gpu2d_engine_a_on_top(frame)) return 0;
+    const uint8_t *io = frame->io + 0x1000;
+    if ((io[0] & 0x80) || (io[2] & 3) != 1) return 0;
+    // Engine B uses BG0 for the choice buttons and BG1 for standings or records.
+    return io[1] & (RACE_PANEL_CHOICES | RACE_PANEL_STANDINGS);
+}
+
 void gpu2d_start_worker(void);
 void gpu2d_stop_worker(void);
 #endif

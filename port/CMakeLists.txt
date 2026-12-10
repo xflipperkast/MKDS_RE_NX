@@ -152,7 +152,7 @@ if (SWITCH_BUILD)
     option(MKDS_PROFILE "Log Switch frame timing" OFF)
     set(SRC ${GAME_SIDE_SOURCES} ${RENDER_SOURCES} ${GL_SOURCES}
         ${P}/switch/main.c ${P}/switch/low_memory.c ${P}/switch/offline.c
-        ${P}/switch/lan.c ${P}/switch/options.c ${P}/switch/overlay.c
+        ${P}/switch/lan.c ${P}/switch/options.c ${P}/switch/overlay.c ${P}/switch/controls.c
         ${P}/switch/mods.c ${P}/switch/vcdiff.c)
     list(REMOVE_ITEM SRC ${P}/soft3d.c)
     list(REMOVE_DUPLICATES SRC)
@@ -184,7 +184,7 @@ if (SWITCH_BUILD)
     endif()
     port_target(${SWITCH_TARGET})
     port_link_game(${SWITCH_TARGET})
-    nx_generate_nacp(${SWITCH_TARGET}.nacp NAME "MKDS_RE_NX" AUTHOR "xFlippy" VERSION "v1.0.0")
+    nx_generate_nacp(${SWITCH_TARGET}.nacp NAME "MKDS_RE_NX" AUTHOR "xFlippy" VERSION "v1.0.1")
     set(MKDS_SWITCH_ICON "" CACHE FILEPATH "Local 256x256 JPEG for the hbmenu icon")
     if (MKDS_SWITCH_ICON)
         nx_create_nro(${SWITCH_TARGET} NACP ${SWITCH_TARGET}.nacp ICON "${MKDS_SWITCH_ICON}")
