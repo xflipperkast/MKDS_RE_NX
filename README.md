@@ -35,14 +35,13 @@ The port stores its save, WFC identity, and settings beside the ROM. Existing in
 
 | Action | Default control |
 | --- | --- |
-| Drift | **ZR** | **R** |
-| Use item | **ZL** | **L** |
-| Open Settings | **Minus + left stick click**. sideways Joy-Con, **Minus/Plus + stick click**. |
-| Swap screens in solo DS layouts | **Right stick click**, or the stick click  - sideways Joy-Con |
-|bottom screen in Solo widescreen | Hold the **right stick click**, hold the stick click on sideways Joy-Con |
-| Swap your view during a multiplayer race | **Right stick click**, or **SL + SR** on a sideways Joy-Con |
+| Drift | **ZR** or **R** on a full controller, **SR** on a sideways Joy-Con |
+| Use item | **ZL** or **L** on a full controller, **SL** on a sideways Joy-Con |
+| Open Settings | **Minus + left stick click** on a full controller, **Minus/Plus + stick click** on a sideways Joy-Con |
+| Show the map | Hold **left stick click** on a full controller or **stick click + Y** on a sideways Joy-Con |
+| Switch screens | **Right stick click** on a full controller. In Solo widescreen, hold it to peek at the bottom screen. |
 
-In Settings, use **L/R** to switch tabs and **B** to return to the game. Change your shortcut under **Controls & HUD → Open Settings**. Full controllers can use **Minus + left stick click**, **Minus + right stick click**, **Minus + X**, or **Plus + Minus**.
+In Settings, use **L/R** to switch tabs and **B** to return to the game. On the **Controller** tab, highlight a control and press **A**. Release **A**, then press one button or hold several together and release them to save. **Restore default controls** resets both controller profiles. Sideways face-button labels follow the printed buttons on the right Joy-Con and the matching positions on the left Joy-Con.
 
 ### Choose how you race
 
