@@ -111,7 +111,7 @@ uint8_t *hapi_vram_banks(void) {
 void hapi_vram_remap(int bank) { port_vram_remap(bank); }
 
 // ------------------------------------------------------------------------------------------------ ROM and save
-static const uint8_t *s_rom;
+static uint8_t *s_rom;
 static uint32_t s_rom_size;
 static char s_save_path[512];
 
@@ -127,10 +127,16 @@ bool port_rom_open(const char *path) {
         close(fd);
         return false;
     }
-    void *p = host_low_alloc((size_t) st.st_size);
+    // A corrupt mod cache can require another read before the guest starts.
+    // Reuse its allocation because the low arena only grows.
+    uint8_t *p = s_rom && st.st_size <= s_rom_size ? s_rom : host_low_alloc((size_t) st.st_size);
+    if (p) {
+        s_rom = p;
+        s_rom_size = (uint32_t) st.st_size;
+    }
     size_t done = 0;
     while (p && done < (size_t) st.st_size) {
-        ssize_t n = read(fd, (uint8_t *) p + done, (size_t) st.st_size - done);
+        ssize_t n = read(fd, p + done, (size_t) st.st_size - done);
         if (n <= 0) break;
         done += (size_t) n;
     }
@@ -139,8 +145,6 @@ bool port_rom_open(const char *path) {
         port_log("rom: cannot read %s", path);
         return false;
     }
-    s_rom = p;
-    s_rom_size = (uint32_t) st.st_size;
     if (memcmp(s_rom + 0x0c, "AMCP", 4) != 0) {
         port_log("rom: game code %.4s, expected AMCP (Mario Kart DS, Europe)", (const char *) s_rom + 0x0c);
         return false;

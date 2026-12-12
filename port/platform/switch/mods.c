@@ -4,12 +4,14 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <zlib.h>
 
 bool switch_mod_name_valid(const char *name) {
     size_t size = strlen(name);
@@ -273,8 +275,66 @@ static bool merge_assets(FILE *base, FILE *patched, FILE *out, bool *ctgp_nitro_
     return ok;
 }
 
-const char *switch_mod_prepare(const char *directory, const char *name, bool *ctgp_nitro_110) {
+// Bump the version if the merged ROM layout or CTGP detection changes.
+enum { CACHE_VERSION = 1 };
+typedef struct {
+    uint32_t version, base_crc, patch_crc, rom_crc, rom_size, ctgp, checksum;
+} ModCache;
+
+// FAT timestamps can be missing or unchanged after replacing a file.
+static bool file_crc(FILE *file, uint32_t *result) {
+    const size_t chunk = 256 * 1024;
+    uint8_t *buffer = malloc(chunk);
+    if (!buffer) return false;
+    uint32_t crc = 0;
+    size_t count;
+    while ((count = fread(buffer, 1, chunk, file)) != 0)
+        crc = crc32(crc, buffer, count);
+    free(buffer);
+    *result = crc;
+    bool ok = !ferror(file);
+    rewind(file);
+    return ok;
+}
+
+static uint32_t cache_checksum(const ModCache *cache) {
+    return crc32(0, (const Bytef *) cache, offsetof(ModCache, checksum));
+}
+
+static bool load_cache(const char *metadata, const char *rom, const ModCache *key, SwitchModLoadRom load, bool *ctgp) {
+    FILE *file = fopen(metadata, "rb");
+    if (!file) return false;
+    ModCache saved;
+    bool ok = fread(&saved, sizeof(saved), 1, file) == 1 && fgetc(file) == EOF;
+    fclose(file);
+    struct stat st;
+    if (!ok || saved.version != CACHE_VERSION || saved.checksum != cache_checksum(&saved) ||
+        saved.base_crc != key->base_crc || saved.patch_crc != key->patch_crc ||
+        saved.rom_size < 0x4000 || saved.rom_size > SWITCH_MOD_ROM_LIMIT ||
+        stat(rom, &st) || st.st_size != saved.rom_size) return false;
+    // Check the bytes already loaded for the game, avoiding a second SD read.
+    uint32_t size;
+    const uint8_t *data = load(rom, &size);
+    if (!data || size != saved.rom_size || crc32(0, data, size) != saved.rom_crc) return false;
+    *ctgp = saved.ctgp != 0;
+    return true;
+}
+
+// Publish the small record last. An interrupted write is always a cache miss.
+static void save_cache(const char *metadata, const uint8_t *data, ModCache *cache, bool ctgp) {
+    cache->rom_crc = crc32(0, data, cache->rom_size);
+    cache->ctgp = ctgp;
+    cache->checksum = cache_checksum(cache);
+    FILE *file = fopen(metadata, "wb");
+    if (!file) return;
+    bool ok = fwrite(cache, sizeof(*cache), 1, file) == 1;
+    if (fclose(file) || !ok) remove(metadata);
+}
+
+const char *switch_mod_prepare(const char *directory, const char *name, SwitchModLoadRom load,
+                               bool *ctgp_nitro_110, bool *cache_hit) {
     *ctgp_nitro_110 = false;
+    *cache_hit = false;
     if (!switch_mod_name_valid(name)) return "Invalid patch filename.";
     char path[SWITCH_MOD_PATH_SIZE];
     snprintf(path, sizeof(path), "%s/mkds.nds", directory);
@@ -282,12 +342,27 @@ const char *switch_mod_prepare(const char *directory, const char *name, bool *ct
     if (!base) return "Could not read the original ROM.";
     snprintf(path, sizeof(path), "%s/Mods/%s", directory, name);
     FILE *patch = fopen(path, "rb");
+    if (!patch) {
+        fclose(base);
+        return "The selected patch is missing.";
+    }
+    char merged[SWITCH_MOD_PATH_SIZE], metadata[SWITCH_MOD_PATH_SIZE];
+    snprintf(merged, sizeof(merged), "%s/Mods/.game.nds.cache", directory);
+    snprintf(metadata, sizeof(metadata), "%s/Mods/.game.meta", directory);
+    ModCache key = {.version = CACHE_VERSION};
+    bool cacheable = file_crc(base, &key.base_crc) && file_crc(patch, &key.patch_crc);
+    if (cacheable && load_cache(metadata, merged, &key, load, ctgp_nitro_110)) {
+        *cache_hit = true;
+        fclose(patch);
+        fclose(base);
+        return NULL;
+    }
+    // Reclaim the previous slot before creating the two patch work files.
+    remove(metadata);
+    remove(merged);
     snprintf(path, sizeof(path), "%s/Mods/.patch.nds.tmp", directory);
-    FILE *patched = patch ? fopen(path, "w+b") : NULL;
-    const char *error = !patch ? "The selected patch is missing." : !patched ? "Could not create a temporary ROM." :
-                        vcdiff_apply(base, patch, patched);
-    char merged[SWITCH_MOD_PATH_SIZE];
-    snprintf(merged, sizeof(merged), "%s/" SWITCH_MOD_TEMP_ROM, directory);
+    FILE *patched = fopen(path, "w+b");
+    const char *error = patched ? vcdiff_apply(base, patch, patched) : "Could not create a temporary ROM.";
     if (!error) {
         FILE *out = fopen(merged, "wb");
         if (!out) error = "Could not create a temporary ROM.";
@@ -302,7 +377,11 @@ const char *switch_mod_prepare(const char *directory, const char *name, bool *ct
         fclose(patched);
         remove(path);
     }
-    if (patch) fclose(patch);
+    fclose(patch);
     fclose(base);
-    return error;
+    if (error) return error;
+    const uint8_t *data = load(merged, &key.rom_size);
+    if (!data) return "Could not load the patched game.";
+    if (cacheable) save_cache(metadata, data, &key, *ctgp_nitro_110);
+    return NULL;
 }

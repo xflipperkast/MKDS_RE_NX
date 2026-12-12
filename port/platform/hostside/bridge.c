@@ -28,9 +28,7 @@
 extern const uint8_t guest_image_start[], guest_image_end[]; // guest_image.S
 
 // ------------------------------------------------------------------------------------------------ low memory
-#define LOW_ARENA_BASE 0x40000000u
 #define LOW_ARENA_SIZE (192u << 20)
-#define STACK_BASE 0x50000000u
 #define STACK_SIZE (2u << 20)
 #define STACK_COUNT 64
 
@@ -125,10 +123,8 @@ static uint8_t *alloc_stack(void) {
     port_fatal("bridge: out of guest stacks");
 }
 
+#ifndef __SWITCH__
 static void *map_low(uint32_t addr, size_t size) {
-#ifdef __SWITCH__
-    return nx_map_low(addr, size, NULL, 0, false);
-#else
     void *p = mmap((void *) (uintptr_t) addr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
                    -1, 0);
     if (p != (void *) (uintptr_t) addr) {
@@ -137,8 +133,8 @@ static void *map_low(uint32_t addr, size_t size) {
         return NULL;
     }
     return p;
-#endif
 }
+#endif
 
 // ------------------------------------------------------------------------------------------------ calls
 // Calls fn(a0, a1, a2) with the stack pointer at stack_top (guest_call.S).
@@ -304,10 +300,19 @@ static const GuestHeader *load_image(const uint8_t *img, size_t image_size, uint
 }
 
 bool guest_load(void) {
-    s_arena = map_low(LOW_ARENA_BASE, LOW_ARENA_SIZE);
-    s_stacks = map_low(STACK_BASE, (size_t) STACK_SIZE * STACK_COUNT);
-    if (!s_arena || !s_stacks) return false;
-    s_header = load_image(guest_image_start, guest_image_end - guest_image_start, GUEST_BASE, false);
+#ifdef __SWITCH__
+    s_arena = nx_map_low_buffer(LOW_ARENA_SIZE);
+    if (!s_arena) return false;
+    s_stacks = nx_map_low_buffer((size_t) STACK_SIZE * STACK_COUNT);
+    const uint32_t guest_base = PORT_SWITCH_FIXED_ADDR(GUEST_BASE);
+#else
+    s_arena = map_low(0x40000000u, LOW_ARENA_SIZE);
+    if (!s_arena) return false;
+    s_stacks = map_low(0x50000000u, (size_t) STACK_SIZE * STACK_COUNT);
+    const uint32_t guest_base = GUEST_BASE;
+#endif
+    if (!s_stacks) return false;
+    s_header = load_image(guest_image_start, guest_image_end - guest_image_start, guest_base, false);
     return s_header != NULL;
 }
 
@@ -387,7 +392,7 @@ bool guest_local_load(unsigned player) {
     unsigned image = player - 1;
     bool mapped = s_local_guests[player] != NULL;
     const GuestHeader *header = load_image(images[image].start, images[image].end - images[image].start,
-                                           images[image].base, mapped);
+                                           PORT_SWITCH_FIXED_ADDR(images[image].base), mapped);
     if (!header) return false;
     if (mapped) images[image].mem_reset();
     else if (!images[image].mem_init()) return false;

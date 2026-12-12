@@ -115,7 +115,7 @@ bool port_mem_init_fd(int vram_fd) {
 #ifndef PORT_VRAM_BASE
 #define PORT_VRAM_BASE 0x0c000000u
 #endif
-    g_vram_banks = nx_map_low(PORT_VRAM_BASE, VRAM_TOTAL_SIZE, NULL, 0, false);
+    g_vram_banks = nx_map_low(PORT_SWITCH_FIXED_ADDR(PORT_VRAM_BASE), VRAM_TOTAL_SIZE, NULL, 0, false);
     if (!g_vram_banks) return false;
 #else
     s_vram_fd = vram_fd;

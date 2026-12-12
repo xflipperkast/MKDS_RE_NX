@@ -65,12 +65,10 @@ def main():
         "-I", str(PORT / "guest" / "include"), "-include", str(PORT / "compat" / "port_prefix.h"),
         "-fshort-wchar", "-Dconst=", "-fno-toplevel-reorder", "-fno-zero-initialized-in-bss", "-w"]
     platform_flags = common + ["-I", str(PORT / "guest" / "include")] + includes + ["-Wall", "-Wno-unused-function"]
-    guest_address = {
-        1: "",
-        2: "--defsym=guest_base=0x18000000",
-        3: "--defsym=guest_base=0x1c000000",
-        4: "--defsym=guest_base=0x14000000",
-    }[player]
+    guest_base = {1: 0x10000000, 2: 0x18000000, 3: 0x1c000000, 4: 0x14000000}[player]
+    if linker_emulation == "aarch64elf32":
+        guest_base += 0x80000000  # PORT_SWITCH_FIXED_ADDR in decomp/include/ds_address.h
+    guest_address = f"--defsym=guest_base={guest_base:#x}"
 
     lines = [
         f"cc = {cross}gcc",

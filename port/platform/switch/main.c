@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "guest_if.h"
 #include "gl3d.h"
@@ -503,17 +504,25 @@ static int local_scale(unsigned players, bool wireless_play, const SwitchOptions
     return players || wireless_play ? SDL_min(scale, SWITCH_MULTIPLAYER_SCALE_MAX) : scale;
 }
 
-static bool restart_with_mod(const char *launched_path, const char *name, SwitchOptions *options, SwitchMods *mods) {
-    char path[512], args[sizeof(path) + 2];
+static const uint8_t *load_mod_rom(const char *path, uint32_t *size) {
+    return port_rom_open(path) ? hapi_rom(size) : NULL;
+}
+
+static bool get_nro_path(const char *launched_path, char *path, size_t capacity) {
     int length;
     if (launched_path && !strncmp(launched_path, "sdmc:/", 6))
-        length = snprintf(path, sizeof(path), "%s", launched_path);
+        length = snprintf(path, capacity, "%s", launched_path);
     else if (launched_path && *launched_path == '/')
-        length = snprintf(path, sizeof(path), "sdmc:%s", launched_path);
-    else length = snprintf(path, sizeof(path), "%s/MKDS_RE_NX.nro", switch_data_dir());
+        length = snprintf(path, capacity, "sdmc:%s", launched_path);
+    else length = snprintf(path, capacity, "%s/MKDS_RE_NX.nro", switch_data_dir());
     struct stat st;
-    if (length < 0 || (size_t) length >= sizeof(path) || strchr(path, '"') ||
-        stat(path, &st) || !S_ISREG(st.st_mode)) {
+    return length >= 0 && (size_t) length < capacity && !strchr(path, '"') &&
+           !stat(path, &st) && S_ISREG(st.st_mode);
+}
+
+static bool restart_with_mod(const char *launched_path, const char *name, SwitchOptions *options, SwitchMods *mods) {
+    char path[512], args[sizeof(path) + 2];
+    if (!get_nro_path(launched_path, path, sizeof(path))) {
         snprintf(mods->status, sizeof(mods->status), "Could not find the NRO to restart.");
         return false;
     }
@@ -532,7 +541,51 @@ static bool restart_with_mod(const char *launched_path, const char *name, Switch
     return true;
 }
 
+#define MKDS_RETRY_NRO_ARG "--mkds-retry-nro-address"
+
+// A heap or alias reservation survives an NRO reload. Only restart a HOME
+// title whose forwarder explicitly names this NRO, never a title override.
+static bool restart_forwarder(const char *launched_path, const char *marker) {
+    char path[512], target[512] = {0};
+    if (!get_nro_path(launched_path, path, sizeof(path)) ||
+        R_FAILED(romfsMountFromCurrentProcess("forwarder"))) return false;
+    FILE *file = fopen("forwarder:/nextNroPath", "rb");
+    size_t size = 0;
+    if (file) {
+        size = fread(target, 1, sizeof(target), file);
+        fclose(file);
+    }
+    romfsUnmount("forwarder");
+    if (!size || size == sizeof(target) ||
+        strcasecmp(target, target[0] == '/' ? path + 5 : path)) return false;
+
+    // The new process gets fresh arguments. Leave a one-shot marker on SD
+    // so a persistent mapping error cannot cause an endless restart loop.
+    file = fopen(marker, "wx");
+    if (!file || fclose(file)) return false;
+    port_log("Retrying MKDS once in a new HOME process.");
+    Result rc = appletRequestLaunchApplication(0, NULL);
+    if (R_SUCCEEDED(rc)) return true;
+    unlink(marker);
+    port_log("Could not relaunch the MKDS forwarder (%#x)", rc);
+    return false;
+}
+
+static bool nro_overlaps_game_memory(void) {
+    extern void _start(void);
+    const uintptr_t start = (uintptr_t) _start;
+    if (start >= PORT_SWITCH_FIXED_END) return false;
+    const NroHeader *header = (const NroHeader *) (start + sizeof(NroStart));
+    if (header->magic != NROHEADER_MAGIC) return false;
+    const uintptr_t size = ((uintptr_t) header->size + header->bss_size + 0xfff) & ~(uintptr_t) 0xfff;
+    return start + size > PORT_SWITCH_FIXED_START;
+}
+
 int main(int argc, char **argv) {
+    bool retried = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], MKDS_RETRY_NRO_ARG) == 0) retried = true;
+    }
 #ifdef MKDS_PROFILE
     bool sweep_split_scale = false;
     for (int i = 1; i < argc; i++) {
@@ -551,16 +604,36 @@ int main(int argc, char **argv) {
     mkdir(data_directory, 0777);
     snprintf(s_boot_log_path, sizeof(s_boot_log_path), "%s/boot.log", data_directory);
     snprintf(s_crash_log_path, sizeof(s_crash_log_path), "%s/crash.log", data_directory);
-    FILE *log = fopen(s_boot_log_path, "w");
-    if (log) fclose(log);
+    char retry_marker[128];
+    snprintf(retry_marker, sizeof(retry_marker), "%s/.forwarder-retry", data_directory);
+    if (unlink(retry_marker) == 0) retried = true;
+    if (!retried) {
+        FILE *log = fopen(s_boot_log_path, "w");
+        if (log) fclose(log);
+    }
     port_log("MKDS_RE_NX starting");
 
     if (appletGetAppletType() == AppletType_LibraryApplet)
         return startup_error(&pads[0], "Hold R while launching a game to open full-memory hbmenu.");
     // Close the title normally. A mod restart returns to the loader after releasing the game mappings.
     __nx_applet_exit_mode = 1;
-    if (!guest_load() || !port_mem_init())
-        return startup_error(&pads[0], "Could not map game memory.");
+    // The full four-player window includes gaps. If a reload isn't available,
+    // try the actual mappings before reporting an error.
+    if (!retried && argc > 0 && envHasArgv() && nro_overlaps_game_memory()) {
+        char path[512], args[2048];
+        int length = snprintf(args, sizeof(args), "%s " MKDS_RETRY_NRO_ARG, (const char *) envGetArgv());
+        if (length >= 0 && (size_t) length < sizeof(args) && get_nro_path(argv[0], path, sizeof(path)) &&
+            R_SUCCEEDED(envSetNextLoad(path, args))) {
+            port_log("The loader placed MKDS in the guest address range. Asking it to reload MKDS once.");
+            __nx_applet_exit_mode = 0;
+            return 0;
+        }
+    }
+    if (!guest_load() || !port_mem_init()) {
+        if (!retried && nx_low_map_failed() && argc > 0 &&
+            restart_forwarder(argv[0], retry_marker)) return 0;
+        return startup_error(&pads[0], "Could not map game memory. Close MKDS and reopen it from HOME.");
+    }
 
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0)
@@ -592,15 +665,15 @@ int main(int argc, char **argv) {
         SDL_GL_GetDrawableSize(window, &width, &height);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        switch_overlay_draw(&menu, &options, &mods, "Applying xdelta patch...", width, height, -1,
+        switch_overlay_draw(&menu, &options, &mods, "Loading mod...", width, height, -1,
                             -1, false, false, false, false, NULL, 0, NULL);
         SDL_GL_SwapWindow(window);
-        const char *error = switch_mod_prepare(data_directory, options.active_mod, &mods.ctgp_nitro_110);
-        if (!error) {
-            snprintf(data_path, sizeof(data_path), "%s/" SWITCH_MOD_TEMP_ROM, data_directory);
-            if (!port_rom_open(data_path)) error = "Could not load the patched game.";
-            remove(data_path);
-        }
+        bool cache_hit;
+        uint64_t start = hapi_now_ns();
+        const char *error = switch_mod_prepare(data_directory, options.active_mod, load_mod_rom,
+                                               &mods.ctgp_nitro_110, &cache_hit);
+        if (!error) port_log("Mod ROM: %s in %u ms", cache_hit ? "cache hit" : "patched",
+                             (unsigned) ((hapi_now_ns() - start) / 1000000));
         if (error) {
             mods.ctgp_nitro_110 = false;
             mod_failed = true;
