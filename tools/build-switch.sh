@@ -20,6 +20,7 @@ cmake --build "$scratch/out" -j 8 > "$build/switch-build.log" 2>&1 || {
     tail -n 55 "$build/switch-build.log"
     exit 1
 }
-output=${1:-$build/MKDS_RE_NX.nro}
+version=$(tr -d '\r\n' < "$repo/port/platform/switch/version.txt")
+output=${1:-$build/MKDS_RE_NX-$version.nro}
 cp "$scratch/out/MKDS_RE_NX.nro" "$output"
 ls -l "$output"

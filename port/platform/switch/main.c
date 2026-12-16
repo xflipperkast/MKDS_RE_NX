@@ -372,6 +372,7 @@ static void read_input(PortInput *input, uint16_t buttons, bool turbo_pressed, c
     if (driving && options->value[OPTION_AUTO_ACCEL] && !(input->buttons & PAD_B)) input->buttons |= PAD_A;
     if (allow_cheats) {
         static const struct { enum SwitchOption option; uint32_t flag; } cheats[] = {
+            {OPTION_COMPLETE, SWITCH_CHEAT_COMPLETE},
             {OPTION_ALWAYS_TURBO, SWITCH_CHEAT_TURBO}, {OPTION_MUSHROOMS, SWITCH_CHEAT_MUSHROOMS},
             {OPTION_STAR, SWITCH_CHEAT_STAR}, {OPTION_OFFROAD, SWITCH_CHEAT_OFFROAD},
             {OPTION_MINI_TURBO, SWITCH_CHEAT_MINI_TURBO}, {OPTION_NO_SPIN, SWITCH_CHEAT_NO_SPIN},
@@ -514,7 +515,10 @@ static bool get_nro_path(const char *launched_path, char *path, size_t capacity)
         length = snprintf(path, capacity, "%s", launched_path);
     else if (launched_path && *launched_path == '/')
         length = snprintf(path, capacity, "sdmc:%s", launched_path);
-    else length = snprintf(path, capacity, "%s/MKDS_RE_NX.nro", switch_data_dir());
+    else {
+        length = snprintf(path, capacity, "%s/" MKDS_NRO_NAME, switch_data_dir());
+        if (access(path, F_OK) != 0) length = snprintf(path, capacity, "%s/MKDS_RE_NX.nro", switch_data_dir());
+    }
     struct stat st;
     return length >= 0 && (size_t) length < capacity && !strchr(path, '"') &&
            !stat(path, &st) && S_ISREG(st.st_mode);
@@ -811,14 +815,11 @@ int main(int argc, char **argv) {
         int group_request = guest_group_state(0);
         bool wireless_play = display_frames[0] && display_frames[0]->net;
         bool multiplayer = local_count || wireless_play || group_request != SWITCH_GROUP_IDLE;
-        // Cameras take their aspect at race initialization. Apply changes between races.
-        if (last_scene != 2 || multiplayer) {
-            float next_aspect = local_count == 2 ? STACKED_RACE_ASPECT :
-                (local_count || (!multiplayer && options.value[OPTION_SOLO_WIDESCREEN])) ? WIDESCREEN_ASPECT : DS_SCREEN_ASPECT;
-            if (next_aspect != camera_aspect) {
-                camera_aspect = next_aspect;
-                set_race_camera(camera_aspect);
-            }
+        float next_aspect = local_count == 2 ? STACKED_RACE_ASPECT :
+            (local_count || options.value[OPTION_SOLO_WIDESCREEN]) ? WIDESCREEN_ASPECT : DS_SCREEN_ASPECT;
+        if (next_aspect != camera_aspect) {
+            camera_aspect = next_aspect;
+            set_race_camera(camera_aspect);
         }
         bool request_local = !menu.open && !controller_setup && group_request == SWITCH_GROUP_LOCAL_REQUESTED;
         bool request_lan = !menu.open && group_request == SWITCH_GROUP_LAN_REQUESTED;
@@ -880,7 +881,8 @@ int main(int argc, char **argv) {
                 }
             }
             local_count = paired >= 2 ? paired : 0;
-            camera_aspect = local_count == 2 ? STACKED_RACE_ASPECT : local_count ? WIDESCREEN_ASPECT : DS_SCREEN_ASPECT;
+            camera_aspect = local_count == 2 ? STACKED_RACE_ASPECT :
+                (local_count || options.value[OPTION_SOLO_WIDESCREEN]) ? WIDESCREEN_ASPECT : DS_SCREEN_ASPECT;
             set_race_camera(camera_aspect);
             guest_set_local_players(local_count);
             switch_local_net_set_players(local_count);
@@ -946,6 +948,8 @@ int main(int argc, char **argv) {
                     restart = true;
                     break;
                 }
+            } else if (changed == OPTION_LAYOUT && last_scene == 2 && !local_count) {
+                options.value[OPTION_SOLO_WIDESCREEN] = 0;
             } else if (changed == OPTION_RESOLUTION || changed == OPTION_LOCAL_RESOLUTION) {
                 int scale = local_scale(local_count, multiplayer, &options);
                 present_set_scale(scale);
@@ -1010,8 +1014,7 @@ int main(int argc, char **argv) {
             }
         }
         wireless_play = display_frames[0] && display_frames[0]->net;
-        bool wide_race = camera_aspect > DS_SCREEN_ASPECT && last_scene == 2 && !local_count && !wireless_play &&
-                         group_request == SWITCH_GROUP_IDLE;
+        bool wide_race = camera_aspect > DS_SCREEN_ASPECT && last_scene == 2 && !local_count;
         bool wide_two_player = race_grid && local_count == 2;
         unsigned race_panels[SWITCH_MAX_LOCAL_PLAYERS] = {0};
         unsigned visible_race_panels = 0;
@@ -1033,7 +1036,8 @@ int main(int argc, char **argv) {
         bool show_wide_bottom = wide_race && screen_held && !menu.open;
         bool screen_changed = false;
         bool can_swap = !menu.open && !toggle_menu && !controller_setup;
-        bool wireless_race = !local_count && wireless_play && last_scene == 2;
+        // Widescreen uses hold-to-peek instead of latching a screen swap.
+        bool wireless_race = !local_count && wireless_play && last_scene == 2 && !wide_race;
         if (!race_grid && !wireless_race) memset(multiplayer_bottom, 0, sizeof(multiplayer_bottom));
         if (can_swap && (race_grid || wireless_race)) {
             for (unsigned player = 0; player < SWITCH_MAX_LOCAL_PLAYERS; player++) {
@@ -1076,11 +1080,18 @@ int main(int argc, char **argv) {
         if (!local_count && !menu.open && race_panels[0] && layouts[0][2] > 0 && !layouts[0][6]) {
             switch_show_race_panel(layouts[0], race_panels[0] == RACE_PANEL_CHOICES);
         }
-        bool solo_fullscreen_race = last_scene == 2 && !multiplayer && !menu.open && layouts[0][2] > 0 && !layouts[0][6];
-        bool solo_race_hud = solo_fullscreen_race && options.value[OPTION_SOLO_RACE_HUD];
-        bool small_race_timer = solo_fullscreen_race && options.value[OPTION_SMALL_RACE_TIMER] &&
-                                display_frames[0] && display_frames[0]->race_lap;
-        bool needs_solo_race_hud = solo_race_hud || small_race_timer;
+        unsigned race_hud = 0;
+        if (last_scene == 2 && !local_count && !menu.open && layouts[0][2] > 0 && !layouts[0][6]) {
+            if (options.value[OPTION_SOLO_RACE_HUD]) {
+                race_hud = SWITCH_HUD_MAP;
+                if (options.value[OPTION_RANK_LIST]) race_hud |= SWITCH_HUD_RANK_LIST;
+                if (options.value[OPTION_RACE_TIMER]) race_hud |= SWITCH_HUD_TIMER;
+            }
+            if (options.value[OPTION_RACE_TIMER] && options.value[OPTION_SMALL_RACE_TIMER] &&
+                display_frames[0] && display_frames[0]->race_lap) {
+                race_hud |= SWITCH_HUD_SMALL_TIMER;
+            }
+        }
 
         bool center_map = four_player_race && map_mode == MINIMAP_CENTER && !menu.open &&
                           !visible_race_panels && !any_map_peek && !multiplayer_bottom[0];
@@ -1122,7 +1133,7 @@ int main(int argc, char **argv) {
             if (center_map || right_map) input->buttons |= SWITCH_MAP_CENTER;
             else if (four_player_race && layouts[0][2] && !race_panels[0])
                 input->buttons |= minimaps[0].full_course ? SWITCH_MAP_FULL : SWITCH_MAP_NEARBY;
-            else if (needs_solo_race_hud) input->buttons |= SWITCH_MAP_SOLO_HUD;
+            else if (race_hud) input->buttons |= SWITCH_MAP_SOLO_HUD;
             guest_input_set(input);
             for (unsigned player = 1; player < local_count; player++) {
                 bool joining = guest_group_state(player) == SWITCH_GROUP_ACCEPTED;
@@ -1178,7 +1189,7 @@ int main(int argc, char **argv) {
         if (frame) {
             float render_aspect = wide_race || race_grid ? camera_aspect : DS_SCREEN_ASPECT;
             present_set_wide(render_aspect);
-            present_set_bottom_visible((!wide_race && !race_grid) || layouts[0][6] || needs_solo_race_hud ||
+            present_set_bottom_visible((!wide_race && !race_grid) || layouts[0][6] || race_hud ||
                                        center_map || right_map || show_minimap[0]);
             for (unsigned player = 1; player < local_count; player++) {
                 if (!local_frames[player]) continue;
@@ -1257,8 +1268,7 @@ int main(int argc, char **argv) {
             glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
         }
-        bool drew_solo_race_hud = needs_solo_race_hud &&
-            present_draw_solo_race_hud(layouts[0], width, height, solo_race_hud, small_race_timer);
+        if (race_hud && !present_draw_solo_race_hud(layouts[0], width, height, race_hud)) race_hud = 0;
         if (update_fps) {
             uint64_t elapsed = now - fps_start;
             fps = (int) ((fps_frames * counter_hz + elapsed / 2) / elapsed);
@@ -1268,7 +1278,7 @@ int main(int argc, char **argv) {
         const char *mod_notice = now < mod_notice_until ? "Mod could not be loaded. See Settings > Mods." : NULL;
         switch_overlay_draw(&menu, &options, &mods, mod_notice, width, height, fps,
                             controller_setup ? (int) controllers_ready : -1,
-                            lan_unavailable, last_scene == 9, race_grid, drew_solo_race_hud, display_frames,
+                            lan_unavailable, last_scene == 9, race_grid, race_hud, display_frames,
                             local_count ? local_count : 1, layouts);
 #ifdef MKDS_PROFILE
         uint64_t drawn = SDL_GetPerformanceCounter();

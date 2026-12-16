@@ -72,6 +72,8 @@ int32_t hapi_inet_send(int32_t h, const void *data, uint32_t size, uint32_t ip, 
 // Bytes, 0 when nothing is waiting, -1 on error, -2 when the other side closed (TCP).
 int32_t hapi_inet_recv(int32_t h, void *data, uint32_t capacity, HostNetAddr *from);
 void hapi_inet_close(int32_t h);
+bool hapi_inet_endpoint(int32_t h, HostNetAddr *address);
+int32_t hapi_inet_bars(void); // 0..3, -1 if unavailable
 uint32_t hapi_inet_resolve(const char *name); // blocking; 0 when unknown
 // The DS firmware's settings (flash), kept with the save file.
 uint32_t hapi_fw_read(void *data, uint32_t size);

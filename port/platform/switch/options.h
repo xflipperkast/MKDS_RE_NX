@@ -12,11 +12,12 @@ const char *switch_data_dir(void);
 
 enum SwitchOption {
     OPTION_RESOLUTION, OPTION_LAYOUT, OPTION_SOLO_WIDESCREEN, OPTION_FIRST_PERSON, OPTION_SOLO_RACE_HUD,
-    OPTION_SMALL_RACE_TIMER, OPTION_SCREEN_GAP, OPTION_SWAP_SCREENS, OPTION_FILTER,
+    OPTION_RACE_TIMER, OPTION_SMALL_RACE_TIMER, OPTION_SPEEDOMETER, OPTION_RANK_LIST,
+    OPTION_SCREEN_GAP, OPTION_SWAP_SCREENS, OPTION_FILTER,
     OPTION_LOCAL_RESOLUTION, OPTION_KART_BOUNCE,
     OPTION_VOLUME, OPTION_MUSIC, OPTION_EFFECTS, OPTION_LOCAL_EFFECTS,
     OPTION_FPS, OPTION_FPS_POSITION, OPTION_MINIMAP, OPTION_AUTO_ACCEL, OPTION_SWAP_SHOULDERS,
-    OPTION_TURBO, OPTION_ALWAYS_TURBO, OPTION_STAR, OPTION_OFFROAD, OPTION_MINI_TURBO, OPTION_NO_SPIN,
+    OPTION_COMPLETE, OPTION_TURBO, OPTION_ALWAYS_TURBO, OPTION_STAR, OPTION_OFFROAD, OPTION_MINI_TURBO, OPTION_NO_SPIN,
     OPTION_NO_SHRINK, OPTION_NO_INK, OPTION_SPEED, OPTION_MOON_JUMP, OPTION_FAST_RESPAWN,
     OPTION_PERFECT_START, OPTION_GHOST_TRAFFIC, OPTION_LAP_COUNT,
     OPTION_MUSHROOMS, OPTION_FAST_ROULETTE, OPTION_ITEM_OVERRIDE, OPTION_REFILL_ITEM, OPTION_RAPID_FIRE,
@@ -64,5 +65,5 @@ enum SwitchOption switch_menu_input(OptionMenu *menu, SwitchOptions *options, ui
 struct FrameSnapshot;
 void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, const SwitchMods *mods,
                          const char *mod_notice, int width, int height, int fps,
-                         int controllers_ready, bool lan_unavailable, bool splash, bool race_grid, bool solo_race_hud,
+                         int controllers_ready, bool lan_unavailable, bool splash, bool race_grid, unsigned race_hud,
                          const struct FrameSnapshot *const frames[], unsigned players, const int screens[][8]);

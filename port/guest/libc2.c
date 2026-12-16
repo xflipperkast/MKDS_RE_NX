@@ -60,9 +60,28 @@ int sscanf(const char *str, const char *fmt, ...) {
             while (*str == ' ') str++;
         }
         if (!*str) break;
-        if (conv == 'd' || conv == 'i' || conv == 'u' || conv == 'x') {
+        if (conv == 'x' || conv == 'X') {
+            // QR2 uses adjacent %08X%04X fields for the public IP and port.
+            const char *start = str;
+            if ((!width || width > 2) && str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) str += 2;
+            const char *digits = str;
+            unsigned value = 0;
+            while (!width || str - start < width) {
+                char c = *str;
+                unsigned d;
+                if (c >= '0' && c <= '9') d = c - '0';
+                else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                else break;
+                value = value * 16 + d;
+                str++;
+            }
+            if (str == digits) break;
+            *va_arg(ap, unsigned *) = value;
+            count++;
+        } else if (conv == 'd' || conv == 'i' || conv == 'u') {
             char *end;
-            long v = conv == 'x' ? (long) strtoul(str, &end, 16) : strtol(str, &end, conv == 'i' ? 0 : 10);
+            long v = strtol(str, &end, conv == 'i' ? 0 : 10);
             if (end == str) break;
             str = end;
             *va_arg(ap, int *) = (int) v;

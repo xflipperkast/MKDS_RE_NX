@@ -383,8 +383,10 @@ typedef struct UdpPort {
     int32_t sock;
     u64 used_ms;
     int logged, replies_logged;
+    HostNetAddr lan;
 } UdpPort;
 static UdpPort s_udp[UDP_PORTS];
+static UdpPort *wfc_udp_port(u16 sport);
 
 static void on_udp(const u8 *ip, const u8 *udp, u32 len) {
     if (len < 8) return;
@@ -402,6 +404,17 @@ static void on_udp(const u8 *ip, const u8 *udp, u32 len) {
         return;
     }
     if (dst == ROUTER_IP || (dst >> 28) == 0xe || dst == 0xffffffffu) return; // the router, multicast, broadcast
+    UdpPort *u = wfc_udp_port(sport);
+    if (!u) return;
+    if (WFC_LOG && u->logged < 4) {
+        u->logged++;
+        port_log("wfc: UDP %d -> %d.%d.%d.%d:%d, %d bytes", sport, dst >> 24, (dst >> 16) & 255, (dst >> 8) & 255,
+                 dst & 255, dport, (int) n);
+    }
+    if (hapi_inet_send(u->sock, data, n, to_net(dst), dport) < 0 && WFC_LOG) port_log("wfc: UDP send failed");
+}
+
+static UdpPort *wfc_udp_port(u16 sport) {
     UdpPort *u = NULL, *free_slot = NULL, *oldest = &s_udp[0];
     for (int i = 0; i < UDP_PORTS; i++) {
         if (s_udp[i].used && s_udp[i].port == sport) u = &s_udp[i];
@@ -415,15 +428,24 @@ static void on_udp(const u8 *ip, const u8 *udp, u32 len) {
         u->used = u->sock >= 0;
         u->port = sport;
         u->logged = u->replies_logged = 0;
-        if (!u->used) return;
+        u->lan = (HostNetAddr){0};
+        if (!u->used) return NULL;
     }
     u->used_ms = now_ms();
-    if (WFC_LOG && u->logged < 4) {
-        u->logged++;
-        port_log("wfc: UDP %d -> %d.%d.%d.%d:%d, %d bytes", sport, dst >> 24, (dst >> 16) & 255, (dst >> 8) & 255,
-                 dst & 255, dport, (int) n);
+    return u;
+}
+
+// QR2 advertises the endpoint before its first datagram. Reserve the same socket the router will use.
+int port_wfc_endpoint(u16 sport, u32 *address, u32 *port) {
+    UdpPort *u = sport ? wfc_udp_port(sport) : NULL;
+    if (!u) return 0;
+    if (!u->lan.ip) {
+        if (!hapi_inet_endpoint(u->sock, &u->lan)) return 0;
+        if (WFC_LOG) port_log("wfc: mapped local matchmaking endpoint");
     }
-    if (hapi_inet_send(u->sock, data, n, to_net(dst), dport) < 0 && WFC_LOG) port_log("wfc: UDP send failed");
+    *address = u->lan.ip;
+    *port = u->lan.port;
+    return 1;
 }
 
 static void poll_udp(void) {
@@ -642,6 +664,7 @@ static void on_tcp(const u8 *ip, const u8 *th, u32 len) {
         ack_now = true; // also for a repeat, or what did not fit (the DS sends it again)
     }
     if ((flags & 0x01) && seq + n == t->rcv_nxt) { // FIN
+        if (WFC_LOG && t->port == 29900 && !t->remote_eof) port_log("wfc: game ended login connection first");
         t->rcv_nxt++;
         t->ds_fin = true;
         ack_now = true;
@@ -679,6 +702,7 @@ static void poll_tcp(void) {
                 t->in_len -= (u32) k;
                 tcp_segment(t, 0x10, t->snd_nxt, NULL, 0); // the window opened again
             } else if (k < 0) {
+                if (WFC_LOG && t->port == 29900 && !t->remote_eof) port_log("wfc: login socket send failed");
                 t->remote_eof = true;
             }
         }
@@ -689,6 +713,10 @@ static void poll_tcp(void) {
             u32 sent = t->snd_nxt - t->snd_una;
             if (t->out_len > sent) t->out_len = sent;
         }
+        // A quiet GameSpy session can wait minutes between messages. Start
+        // the stall timer when new server data or a FIN needs a DS reply.
+        bool idle = !t->local && !t->remote_eof && !t->ds_fin && !t->in_len &&
+                    !t->out_len && t->snd_nxt == t->snd_una;
         // From the internet.
         while (!t->local && !t->remote_eof && t->out_len < TCP_OUT) {
             int32_t k = hapi_inet_recv(t->sock, t->out + t->out_len, TCP_OUT - t->out_len, NULL);
@@ -697,10 +725,16 @@ static void poll_tcp(void) {
                 t->bytes_down += (u32) k;
             }
             else {
-                if (k < 0) t->remote_eof = true;
+                if (k < 0) {
+                    if (WFC_LOG && t->port == 29900) {
+                        port_log("wfc: login socket %s", k == -2 ? "closed by peer" : "receive failed");
+                    }
+                    t->remote_eof = true;
+                }
                 break;
             }
         }
+        if (idle && (t->out_len || t->remote_eof)) t->last_ms = now;
         // To the DS: what its window takes; again from the oldest when nothing was acknowledged for a while.
         if (t->snd_nxt != t->snd_una && now - t->sent_ms > 400) {
             t->snd_nxt = t->snd_una;
@@ -722,7 +756,8 @@ static void poll_tcp(void) {
             t->fin_sent = true;
             t->sent_ms = now;
         }
-        if ((t->fin_sent && t->ds_fin && t->snd_una == t->snd_nxt + 1) || now - t->last_ms > 120000) tcp_free(t);
+        if ((t->fin_sent && t->ds_fin && t->snd_una == t->snd_nxt + 1) ||
+            (!idle && now - t->last_ms > 120000)) tcp_free(t);
     }
 }
 

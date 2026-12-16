@@ -604,6 +604,40 @@ int32_t hapi_inet_open(int32_t tcp) {
     return fd;
 }
 
+int32_t hapi_inet_bars(void) {
+#ifdef __SWITCH__
+    NifmInternetConnectionType type;
+    u32 bars = 0;
+    if (R_FAILED(nifmInitialize(NifmServiceType_User))) return -1;
+    Result status = nifmGetInternetConnectionStatus(&type, &bars, NULL);
+    nifmExit();
+    if (R_FAILED(status)) return -1;
+    if (type == NifmInternetConnectionType_Ethernet) return 3;
+    return bars <= 3 ? (int32_t) bars : -1;
+#else
+    return -1;
+#endif
+}
+
+bool hapi_inet_endpoint(int32_t h, HostNetAddr *address) {
+#ifdef __SWITCH__
+    struct sockaddr_in bound = {0};
+    socklen_t len = sizeof(bound);
+    uint32_t ip = 0;
+    if (getsockname(h, (struct sockaddr *)&bound, &len) || !bound.sin_port) return false;
+    if (R_FAILED(nifmInitialize(NifmServiceType_User))) return false;
+    Result status = nifmGetCurrentIpAddress(&ip);
+    nifmExit();
+    if (R_FAILED(status) || !ip) return false;
+    HostNetAddr *out = GUEST_PTR(address);
+    out->ip = ip;
+    out->port = ntohs(bound.sin_port);
+    return true;
+#else
+    return false;
+#endif
+}
+
 int32_t hapi_inet_connect(int32_t h, uint32_t ip, uint32_t port) {
     struct sockaddr_in a = {0};
     a.sin_family = AF_INET;

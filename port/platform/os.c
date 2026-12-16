@@ -136,6 +136,24 @@ static HostThread *host_of(OSThread *thread) {
 }
 
 #ifdef PORT_SWITCH
+// OS_DestroyThread can end a parked guest (notably CPS's TCP/IP worker).
+// Wake its host and wait until it has stopped using the slot. Otherwise a
+// reconnect creates two workers waiting on the same run semaphore.
+static void *s_retired;
+void port_os_retire_thread(OSThread *thread) {
+    for (HostThread *host = s_threads; host < s_threads + MAX_THREADS; ++host) {
+        if (host->thread != thread) continue;
+        if (host->started) {
+            if (!s_retired) s_retired = hapi_sem_new();
+            host->started = false;
+            hapi_sem_post(host->run);
+            hapi_sem_wait(s_retired);
+        }
+        host->thread = NULL;
+        break;
+    }
+}
+
 static void stop_guest_if_requested(void) {
     if (!atomic_load_explicit(&g_quit, memory_order_acquire)) return;
     static atomic_bool stopping;
@@ -562,17 +580,22 @@ static void switch_to(OSThread *current, OSThread *next) {
     if (!nh->started) {
         start_host(nh);
     }
-    hapi_sem_post(nh->run);
     if (current->mState == THREAD_STATE_FINISHED) {
         hapi_mutex_lock(s_threads_lock);
         if (self && self->thread == current) {
             self->thread = NULL; // the slot (and its semaphore) can be reused
         }
         hapi_mutex_unlock(s_threads_lock);
+        hapi_sem_post(nh->run);
         hapi_thread_exit();
     }
+    hapi_sem_post(nh->run);
     hapi_sem_wait(self->run);
 #ifdef PORT_SWITCH
+    if (!self->started) {
+        hapi_sem_post(s_retired);
+        hapi_thread_exit();
+    }
     stop_guest_if_requested();
 #endif
     s_irq_disabled = saved_irq;

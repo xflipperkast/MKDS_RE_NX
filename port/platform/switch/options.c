@@ -23,7 +23,10 @@ static const struct { const char *key; int min, max; } ranges[OPTION_COUNT] = {
     [OPTION_LAYOUT] = {"layout", 0, LAYOUT_COUNT - 1},
     [OPTION_SOLO_WIDESCREEN] = {"solo_widescreen", 0, 1},
     [OPTION_SOLO_RACE_HUD] = {"solo_race_hud", 0, 1},
+    [OPTION_RACE_TIMER] = {"race_timer", 0, 1},
     [OPTION_SMALL_RACE_TIMER] = {"small_race_timer", 0, 1},
+    [OPTION_SPEEDOMETER] = {"speedometer", 0, 1},
+    [OPTION_RANK_LIST] = {"rank_list", 0, 1},
     [OPTION_SCREEN_GAP] = {"screen_gap", 0, 4},
     [OPTION_SWAP_SCREENS] = {"swap_screens", 0, 1},
     [OPTION_FILTER] = {"smooth_textures", 0, 1},
@@ -39,6 +42,7 @@ static const struct { const char *key; int min, max; } ranges[OPTION_COUNT] = {
     [OPTION_MINIMAP] = {"four_player_minimap", MINIMAP_CENTER, MINIMAP_HOLD_OR_PIN},
     [OPTION_AUTO_ACCEL] = {"auto_accelerate", 0, 1},
     [OPTION_SWAP_SHOULDERS] = {"swap_item_drift", 0, 1},
+    [OPTION_COMPLETE] = {"complete_100", 0, 1},
     [OPTION_TURBO] = {"turbo_button", 0, 1},
     [OPTION_ALWAYS_TURBO] = {"always_turbo", 0, 1},
     [OPTION_STAR] = {"permanent_star", 0, 1},
@@ -112,6 +116,7 @@ void switch_options_load(SwitchOptions *options) {
     *options = (SwitchOptions) {.value = {[OPTION_RESOLUTION] = 1, [OPTION_FPS] = 1, [OPTION_VOLUME] = 100,
         [OPTION_MUSIC] = 100, [OPTION_EFFECTS] = 100, [OPTION_LOCAL_EFFECTS] = 50,
         [OPTION_SCREEN_GAP] = 1, [OPTION_SPEED] = 100,
+        [OPTION_RACE_TIMER] = 1, [OPTION_SPEEDOMETER] = 1, [OPTION_RANK_LIST] = 1,
         [OPTION_PLAYER_SIZE] = 100, [OPTION_CPU_SIZE] = 100}};
     char line[SWITCH_MOD_NAME_SIZE + 16];
     char path[128];

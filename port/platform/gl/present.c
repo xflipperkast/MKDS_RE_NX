@@ -1065,10 +1065,11 @@ void present_draw_shared_minimap(int width, int height, bool align_right) {
     draw_minimap(NULL, width, height, true, align_right);
 }
 
-bool present_draw_solo_race_hud(const int view[4], int width, int height, bool show_hud, bool small_timer) {
+bool present_draw_solo_race_hud(const int view[4], int width, int height, unsigned hud) {
     if (!s_bottom_visible || !s_shown.a_on_top || s_alt || !s_shown.snap || !has_transparent_map(s_shown.snap)) return false;
 
     // Reposition the three regions of the transparent bottom-screen texture.
+    bool small_timer = hud & SWITCH_HUD_SMALL_TIMER;
     float h = view[3];
     float inset = h * 0.012f;
     float standings_scale = h * 0.46f / 192.0f;
@@ -1080,18 +1081,22 @@ bool present_draw_solo_race_hud(const int view[4], int width, int height, bool s
     float timer_x = small_timer ? view[2] - timer_width - h * 8 / 192 : (view[2] - timer_width) * 0.5f;
     float timer_y = small_timer ? h * (SWITCH_LAP_Y + 12) / 192 : inset;
     bind_map_overlay(width, height, 1, 1.0f);
-    draw_quad_uvv(view[0] + timer_x, view[1] + timer_y, timer_width, timer_rows * timer_scale,
-                  width, height, 0.5f, 1, 0, timer_rows / 192);
-    if (show_hud) {
+    if (hud & (SWITCH_HUD_TIMER | SWITCH_HUD_SMALL_TIMER)) {
+        draw_quad_uvv(view[0] + timer_x, view[1] + timer_y, timer_width, timer_rows * timer_scale,
+                      width, height, 0.5f, 1, 0, timer_rows / 192);
+    }
+    if (hud & SWITCH_HUD_RANK_LIST) {
         draw_quad_uvv(view[0] + inset, view[1] + h * 0.26f, 112 * standings_scale, 192 * standings_scale,
                       width, height, 0, 112.0f / 256, 0, 1);
+    }
+    if (hud & SWITCH_HUD_MAP) {
         set_plain(1, 0.78f);
         draw_quad_uvv(view[0] + view[2] - 144 * map_scale - inset, view[1] + h - map_rows * map_scale - inset,
                       144 * map_scale, map_rows * map_scale, width, height, 112.0f / 256, 1, timer_rows / 192, 1);
     }
     set_plain(0, 1.0f);
     glDisable(GL_BLEND);
-    return show_hud;
+    return true;
 }
 #endif
 

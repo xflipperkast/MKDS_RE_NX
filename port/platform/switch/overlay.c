@@ -243,9 +243,9 @@ static void label(float x, float baseline, float size, uint32_t color, const cha
 static const struct { const char *title; enum SwitchOption first; int count; } pages[] = {
     {"Display", OPTION_RESOLUTION, OPTION_VOLUME - OPTION_RESOLUTION},
     {"Audio", OPTION_VOLUME, OPTION_FPS - OPTION_VOLUME},
-    {"Controls & HUD", OPTION_FPS, OPTION_TURBO - OPTION_FPS},
+    {"Controls & HUD", OPTION_FPS, OPTION_COMPLETE - OPTION_FPS},
     {"Controller", OPTION_COUNT, CONTROL_COUNT + 1},
-    {"Kart cheats", OPTION_TURBO, OPTION_MUSHROOMS - OPTION_TURBO},
+    {"Kart cheats", OPTION_COMPLETE, OPTION_MUSHROOMS - OPTION_COMPLETE},
     {"Item cheats", OPTION_MUSHROOMS, OPTION_PLAYER_SIZE - OPTION_MUSHROOMS},
     {"Character cheats", OPTION_PLAYER_SIZE, OPTION_COUNT - OPTION_PLAYER_SIZE},
     {"Mods", OPTION_COUNT, 0},
@@ -253,11 +253,15 @@ static const struct { const char *title; enum SwitchOption first; int count; } p
 enum { PAGE_COUNT = sizeof(pages) / sizeof(*pages), PAGE_CONTROLLER = 3, PAGE_MODS = PAGE_COUNT - 1, VISIBLE_ROWS = 5 };
 
 static const struct { const char *name, *detail; } rows[OPTION_COUNT] = {
+    [OPTION_COMPLETE] = {"100% completed", "Unlock everything in solo menus. Keeps your save intact."},
     [OPTION_RESOLUTION] = {"3D resolution", "Internal resolution of the 3D renderer"},
     [OPTION_LAYOUT] = {"Screen layout", "Size and position of both DS screens"},
-    [OPTION_SOLO_WIDESCREEN] = {"Solo widescreen", "Solo races. Hold right stick click for the bottom screen."},
-    [OPTION_SOLO_RACE_HUD] = {"Solo race HUD", "Standings, time and map in single-screen races"},
-    [OPTION_SMALL_RACE_TIMER] = {"Small race timer", "Put the fullscreen timer below the lap counter"},
+    [OPTION_SOLO_WIDESCREEN] = {"Race widescreen", "Fill the screen in solo, LAN and online races"},
+    [OPTION_SOLO_RACE_HUD] = {"Race HUD", "Show the map and selected readouts in fullscreen races"},
+    [OPTION_RACE_TIMER] = {"Race timer", "Show the clock with Race HUD or Small race timer"},
+    [OPTION_SMALL_RACE_TIMER] = {"Small race timer", "Put the clock below the lap counter, even with Race HUD off"},
+    [OPTION_SPEEDOMETER] = {"Speedometer", "Show your speed while driving, including in split-screen"},
+    [OPTION_RANK_LIST] = {"Rank list", "Show standings on the left when Race HUD is on"},
     [OPTION_SCREEN_GAP] = {"Screen spacing", "Space between or around the DS screens"},
     [OPTION_SWAP_SCREENS] = {"Swap screens", "Reverse the top and bottom screens in DS layouts"},
     [OPTION_FILTER] = {"Texture filtering", "Choose how 3D textures are sampled"},
@@ -406,7 +410,7 @@ static const char *option_text(enum SwitchOption option, int value, char buffer[
 
 void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, const SwitchMods *mods,
                          const char *mod_notice, int width, int height, int fps,
-                         int controllers_ready, bool lan_unavailable, bool splash, bool race_grid, bool solo_race_hud,
+                         int controllers_ready, bool lan_unavailable, bool splash, bool race_grid, unsigned race_hud,
                          const FrameSnapshot *const frames[], unsigned players, const int screens[][8]) {
     const uint32_t white = 0xf2f7ffff, muted = 0x9cadbdff, accent = 0x79efd1ff;
     float solo_readout_bottom = 0;
@@ -486,7 +490,10 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
         bool controller_page = menu->page == PAGE_CONTROLLER;
         if (controller_page) label(780, 215, 16, muted,
                                   menu->controller == CONTROLLER_SIDEWAYS ? "Sideways Joy-Con" : "Full controller");
-        if (menu->page > PAGE_CONTROLLER && !mod_page) label(706, 215, 15, muted, "Solo only. Disabled in Time Trials.");
+        if (menu->page > PAGE_CONTROLLER && !mod_page) {
+            label(706, 215, 15, muted, pages[menu->page].first + menu->row == OPTION_COMPLETE
+                  ? "Reopen the game menu to refresh." : "Solo only. Disabled in Time Trials.");
+        }
         int item_count = mod_page ? mods->count + 1 : pages[menu->page].count;
         int scroll = item_count > VISIBLE_ROWS ? menu->row - VISIBLE_ROWS / 2 : 0;
         if (scroll < 0) scroll = 0;
@@ -588,12 +595,13 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
                 top = SWITCH_LAP_TWO_PLAYER_BOTTOM_Y + 12;
             }
 
-            if (players == 1 && !view[6] && options->value[OPTION_SMALL_RACE_TIMER] && frame->race_lap) {
-                top += 14;
+            if (race_hud & SWITCH_HUD_SMALL_TIMER) top += 14;
+            if (options->value[OPTION_SPEEDOMETER]) {
+                draw_speedometer(&frame->speedometer, right, top, SWITCH_SMALL_RACE_HUD_SCALE);
+                top += SWITCH_SPEEDOMETER_HEIGHT * SWITCH_SMALL_RACE_HUD_SCALE;
             }
-            draw_speedometer(&frame->speedometer, right, top, SWITCH_SMALL_RACE_HUD_SCALE);
             if (players == 1 && !view[6]) {
-                solo_readout_bottom = s_y + (top + SWITCH_SPEEDOMETER_HEIGHT * SWITCH_SMALL_RACE_HUD_SCALE + 2) * s_scale;
+                solo_readout_bottom = s_y + (top + 2) * s_scale;
             }
         }
         for (unsigned player = 0; player < players; player++) {
@@ -640,7 +648,7 @@ void switch_overlay_draw(const OptionMenu *menu, const SwitchOptions *options, c
         } else if (race_grid) {
             // Offset the counter from the item, lap, and position HUD at the outer edges.
             s_x += (position & 1 ? 150 : -150) * s_scale;
-        } else if (solo_race_hud) {
+        } else if (race_hud & SWITCH_HUD_MAP) {
             const int *view = screens[0];
             s_x = position & 1 ? view[0] + 174 * s_scale :
                   view[0] + view[2] - ((position & 2) ? 348 : 113) * s_scale;

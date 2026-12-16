@@ -16,7 +16,7 @@ void present_stage_3d(const FrameSnapshot *frame, int scale);
 void present_set_bottom_visible(bool visible);
 void present_draw_minimap(const int view[4], int width, int height, bool full_course);
 void present_draw_shared_minimap(int width, int height, bool align_right);
-bool present_draw_solo_race_hud(const int view[4], int width, int height, bool show_hud, bool small_timer);
+bool present_draw_solo_race_hud(const int view[4], int width, int height, unsigned hud);
 // Draw a split-screen column into an already-cleared window.
 void present_draw_region(const int layout[8], int x, int w, int h);
 #endif

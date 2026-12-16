@@ -28,6 +28,7 @@
 #define SWITCH_CHEAT_LONG_BULLET_BILL (1u << 24)
 #define SWITCH_CHEAT_KART_SIZE (1u << 25)
 #define SWITCH_CHEAT_GHOST_RACERS (1u << 26)
+#define SWITCH_CHEAT_COMPLETE (1u << 27)
 #define SWITCH_SHY_GUY_X 112
 #define SWITCH_SHY_GUY_Y 157
 #define SWITCH_SHY_GUY_SIZE 32
@@ -53,6 +54,14 @@ typedef struct SwitchCtgpIconPalette {
 #define SWITCH_MAP_MASK (SWITCH_MAP_NEARBY | SWITCH_MAP_FULL)
 #define SWITCH_MAP_CENTER SWITCH_MAP_MASK
 
+// Regions copied from the bottom screen into a single race view.
+enum {
+    SWITCH_HUD_MAP = 1,
+    SWITCH_HUD_RANK_LIST = 2,
+    SWITCH_HUD_TIMER = 4,
+    SWITCH_HUD_SMALL_TIMER = 8,
+};
+
 // Vertical anchors in DS pixels, shared by the lap counter and the Switch race readouts.
 enum { SWITCH_LAP_Y = 16, SWITCH_LAP_TWO_PLAYER_BOTTOM_Y = 168, SWITCH_LAP_FOUR_PLAYER_Y = 134 };
 #define SWITCH_LAP_LEFT_X 78
@@ -69,6 +78,7 @@ typedef struct SwitchSpeedometer {
 #include <stdbool.h>
 
 extern unsigned int g_switch_cheat_input;
+bool port_switch_complete_menu(void);
 extern unsigned int g_switch_map_input;
 extern bool g_switch_kart_bounce, g_switch_first_person;
 bool port_switch_first_person_kart(int kart_index);
