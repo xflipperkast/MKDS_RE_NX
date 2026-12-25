@@ -123,31 +123,6 @@ build/host/mkds rom.nds --frames 1800 --dump-every 100 --out frames --press 330:
 </details>
 
 ## Credits
-Some diddnt have sounds so i changed them custom images for some characters are missing i am working on those
-
-Custom Characters:
-Baby Luigi	- Oddzoff
-Baby Mario -	Oddzoff
-Hammer Bro -	Oddzoff
-Kangaroo Yoshi -	AltairYoshi
-King Boo -	piazzols
-Lakitu -	Oddzoff
-Wiggler -	piazzols
-Toadette -	PiPPiN
-SM64 Mario -	6b
-SNES Luigi -	Southport
-SNES Mario	- rocoloco321
-Rosalina -	MiiChannel24
-Monty Mole -	MiiChannel24
-E. Gadd - WIIGADD
-talking flower  -GamesofSayaka
-bob omb - RainbowRhapsody
-
-Custom Karts:
-Red Fire Karts - KTRMAmbiance
-Arcade GP Kart - Omega/Golden Glitch
-Standard Kart - Birdo
-Standard Pipeframe - (Has not been stated who made it)
 Switch port by xFlippy, based on [RonyxDumb’s Android port](https://github.com/RonyxDumb/mkds-android) and the [Mario Kart DS decompilation](https://github.com/RonyxDumb/mkds). CTGP Nitro is made by the CTGP Nitro Team.
 
 This is an unofficial fan project. Mario Kart DS and Nintendo DS are trademarks of Nintendo. Use your own European ROM dump.
