@@ -58,6 +58,8 @@ static void capture(FrameSnapshot *f) {
     f->driving = f->scene == 2 && port_race_driving();
 #ifdef PORT_SWITCH
     extern int port_switch_roster_page(void);
+    extern int port_switch_page_count(void);
+    f->roster_pages = port_switch_page_count();
     extern int port_switch_battle_skin(void);
     extern int port_switch_shy_guy_pick(void);
     extern void port_switch_shy_guy_portrait(SwitchShyGuyPortrait *portrait);
@@ -65,7 +67,15 @@ static void capture(FrameSnapshot *f) {
     extern void port_switch_speedometer(SwitchSpeedometer *speedometer);
     f->shy_guy_pick = f->scene == 1 ? port_switch_shy_guy_pick() : SWITCH_SHY_GUY_UNAVAILABLE;
     f->roster_page = f->scene == 1 ? port_switch_roster_page() : -1;
-    f->battle_skin = f->roster_page >= 0 ? port_switch_battle_skin() : -1;
+    f->battle_skin = f->shy_guy_pick != SWITCH_SHY_GUY_UNAVAILABLE ? port_switch_battle_skin() : -1;
+    f->battle_name[0] = 0;
+#ifdef MKDS_SD_PACKS
+    extern const unsigned char *skinNames;
+    if (skinNames && f->battle_skin > 0 && f->battle_skin < 8) {
+        memcpy(f->battle_name,skinNames+(f->battle_skin-1)*12,8);
+        f->battle_name[8]=0;
+    }
+#endif
     f->race_lap = f->scene == 2 ? port_switch_race_lap() : 0;
     if (f->driving) port_switch_speedometer(&f->speedometer);
     f->item_slot_clip = f->scene == 2 ? g_switch_uploaded_item_slot_clip : (SwitchItemSlotClip) {0};

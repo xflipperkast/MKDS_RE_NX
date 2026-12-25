@@ -53,9 +53,6 @@ def segment(key,start,end):
     x,rate = key if isinstance(key,tuple) else read(key)
     return x[int(start*rate):int(end*rate)],rate
 
-def numbered(prefix,indices):
-    return [prefix+str(i) for i in indices]
-
 def bob_voices():
     """Read the mono DSP ADPCM waves from the supplied Wii voice groups."""
     def decode(wave):
@@ -115,19 +112,10 @@ def build():
     wig_short = segment("0xF6A0",0,.67)
     wig_hit = segment("0x210E0",0,.31)
     wig_fall = segment("0x210E0",.32,1.13)
+    from voice_recipes import RECIPES
     clips = {
-        2: ["Toadette_SelectVoice1","Toadette_SelectVoice2"]+
-           numbered("Toadette",[10,9,7,13,6,11,16,1,2,3]),
-        3: ["VO_RS_JP_ACT.rwav","Dash 2","VO_RS_DMG_SPN.rwav","VO_RS_DMG_S.rwav",
-            "VO_RS_DMG_L.rwav","VO_RS_STR_FAIL.rwav","Dash 1","VO_RS_ATK.rwav",
-            "VO_RS_ITM_SCES.rwav","VO_RS_GOL_TOP.rwav","VO_RS_GOL_GOD.rwav","VO_RS_GOL_BAD.rwav"],
-        4: ["It's a me, Mario","Let's a go","Doh","Ooph","Mamma Mia","Hrumph","Yahoo","Yah",
-            "Haha","Here we go","Yippee","Mamma Mia"],
+        **RECIPES,
         5: [laugh,chuckle,boo_drop,short,boo_drop,short,chuckle,short,chuckle,laugh,chuckle,boo_drop],
-        6: ["SeMenuVoiceChoropoo_1"]+numbered("SeVoiceChoropoo_",[4,6,3,7,1,5,8,12,17,14,13]),
-        7: ["SeMenuVoiceBrosHammer_1"]+numbered("SeVoiceBrosHammer_",[2,10,8,11,14,3,6,4,13,7,12]),
-        8: ["pVO_M_LK_SELECT_CHAR","Joy_L","Spin","DamS","DamL","Surprise_L","LK_RA_DASS",
-            "Thrw","Sucs","Top","RankIn","LK_RD_LAFA"],
         9: [wig,wig_short,wig_fall,wig_hit,wig_fall,wig_hit,wig_short,wig_hit,wig_short,
             "0xF6A0",wig,wig_fall],
     }
@@ -143,9 +131,6 @@ def build():
         clips[13] = events(13,[8,7,2,4,0,4,5,1,3,5,3,0])
         clips[14] = clips[3]
         clips[15] = events(15,[5,8,0,4,0,4,7,1,2,3,7,0])
-        clips[16] = ["JA_SE_DCT_VO_"+name for name in (
-            "LAUGH_1_01","EXCITE_1_01","QUESTION_3_01","QUESTION_1_02","FLAT_3_01",
-            "FLAT_2_02","EXCITE_2_01","EXCITE_3_02","LAUGH_2_01","LAUGH_3_01","EXCITE_1_03","FLAT_1_01")]
         clips[17] = bob_voices()
     bank = bytearray()
     ranges = {}

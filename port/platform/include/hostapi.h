@@ -47,6 +47,7 @@ void hapi_vram_remap(int bank);
 
 // The ROM image (read-only, mapped below 4 GiB) and the save file.
 const uint8_t *hapi_rom(uint32_t *size);
+const uint8_t *hapi_content_pack(unsigned kind);
 uint32_t hapi_save_read(void *data, uint32_t size);
 bool hapi_save_write(const void *data, uint32_t size);
 #ifdef __SWITCH__

@@ -13,7 +13,8 @@
     X(hapi_thread_exit) X(hapi_tls_get) X(hapi_tls_set) X(hapi_vram_banks) X(hapi_vram_remap) X(hapi_rom)            \
     X(hapi_save_read) X(hapi_save_write) X(hapi_net_open) X(hapi_net_close) X(hapi_net_mac) X(hapi_net_send) X(hapi_net_recv) \
     X(hapi_inet_open) X(hapi_inet_connect) X(hapi_inet_state) X(hapi_inet_send) X(hapi_inet_recv) X(hapi_inet_close)   \
-    X(hapi_inet_resolve) X(hapi_fw_read) X(hapi_fw_write) X(hapi_inet_endpoint) X(hapi_inet_bars) X(hapi_refresh_input)
+    X(hapi_inet_resolve) X(hapi_fw_read) X(hapi_fw_write) X(hapi_inet_endpoint) X(hapi_inet_bars) X(hapi_refresh_input) \
+    X(hapi_content_pack)
 
 // At GUEST_BASE: what the host needs to start and drive the guest. Addresses are guest (32-bit) addresses.
 typedef struct GuestHeader {

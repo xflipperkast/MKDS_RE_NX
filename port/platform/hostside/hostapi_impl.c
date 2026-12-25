@@ -68,6 +68,74 @@ void hapi_local_time(HostTime *out) {
 // Objects handed to the guest live in memory it can address (below 4 GiB in the arm64 build).
 void *host_low_alloc(size_t size);
 
+#ifdef __SWITCH__
+#include "../switch/content_pack.h"
+static const uint8_t *content[4];
+static pthread_once_t content_once = PTHREAD_ONCE_INIT;
+
+static void load_content(void) {
+    extern const char *switch_data_dir(void);
+    const char *names[] = {"characters.mkpack", "karts.mkpack", "voices.mkpack"};
+    const unsigned limits[] = {2u<<20, 1u<<20, 10u<<20};
+    char path[256];
+    snprintf(path,sizeof(path),"%s/Custom",switch_data_dir());
+    mkdir(path,0777);
+    snprintf(path,sizeof(path),"%s/Custom/Custom.mkpack",switch_data_dir());
+    FILE *bundle = fopen(path,"rb");
+    if (bundle) {
+        long size = fseek(bundle,0,SEEK_END) ? -1 : ftell(bundle);
+        rewind(bundle);
+        uint8_t *buf = size>=112 && size<=(24<<20) ? malloc(size) : NULL;
+        if (buf && fread(buf,1,size,bundle)==(size_t)size && collection_valid(buf,size)) {
+            uint8_t *copy = host_low_alloc(size);
+            if (copy) {
+                memcpy(copy,buf,size);
+                content[3] = copy;
+                unsigned pos = 112;
+                for (unsigned i=0; i<3; ++i) {
+                    unsigned n = pack_word(copy+16+i*4);
+                    if (n) content[i] = copy+pos;
+                    pos += n;
+                }
+            }
+        }
+        free(buf);
+        fclose(bundle);
+        port_log("Custom: %s Custom.mkpack",content[3] ? "loaded" : "skipped");
+        return;
+    }
+    for (unsigned i=0; i<3; ++i) {
+        if (i == 2 && !content[0]) break;
+        snprintf(path,sizeof(path),"%s/Custom/%s",switch_data_dir(),names[i]);
+        FILE *file = fopen(path,"rb");
+        if (!file) continue;
+        long length = fseek(file,0,SEEK_END) ? -1 : ftell(file);
+        rewind(file);
+        uint8_t *buf = length >= 16 && length <= limits[i] ? malloc(length) : NULL;
+        if (buf && fread(buf,1,length,file) == (size_t)length && pack_valid(buf,length,i)) {
+            uint8_t *copy = host_low_alloc(length-16);
+            if (copy) {
+                memcpy(copy,buf+16,length-16);
+                content[i] = copy;
+            }
+        }
+        port_log("Custom: %s %s",content[i] ? "loaded" : "skipped",names[i]);
+        free(buf);
+        fclose(file);
+    }
+}
+#endif
+
+const uint8_t *hapi_content_pack(unsigned kind) {
+#ifdef __SWITCH__
+    pthread_once(&content_once,load_content);
+    return kind < 4 ? content[kind] : NULL;
+#else
+    (void)kind;
+    return NULL;
+#endif
+}
+
 void *hapi_mutex_new(void) {
     pthread_mutex_t *m = host_low_alloc(sizeof(*m));
     pthread_mutex_init(m, NULL);

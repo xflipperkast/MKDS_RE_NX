@@ -51,6 +51,8 @@ def main():
               "-Dversion_EUR", "-DGUEST_IMAGE=1"]
     if linker_emulation == "aarch64elf32":
         common += ["-DPORT_SWITCH", f"-DPORT_SWITCH_PLAYER={player}"]
+        if os.environ.get("MKDS_SD_PACKS") == "1":
+            common.append("-DMKDS_SD_PACKS")
         if player > 1:
             ds_base = {2: "0x30000000u", 3: "0x60000000u", 4: "0x70000000u"}[player]
             common += [f"-DPORT_DS_BASE={ds_base}", "-DPORT_SECOND_PLAYER"]

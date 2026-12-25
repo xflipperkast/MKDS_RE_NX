@@ -20,6 +20,10 @@ static uint32_t g_rom_size;
 // ------------------------------------------------------------------------------------------------ ROM
 void CARD_Init(void) {
     g_rom = hapi_rom(&g_rom_size);
+#ifdef MKDS_SD_PACKS
+    extern void LoadRosterPacks(void);
+    LoadRosterPacks();
+#endif
     // The firmware leaves the ROM header in main memory for the game.
     memcpy((void *) PORT_DS_ADDR(0x027ffe00), g_rom, 0x160);
     memcpy(&SYSTEM_WORK->mRomHeader, g_rom, sizeof(SYSTEM_WORK->mRomHeader));
