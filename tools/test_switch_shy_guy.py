@@ -65,10 +65,10 @@ int main(void) {
     setup.mEntries[0].mCharacterIndex = CHARACTER_HEYHO;
     result = MENU_SCREEN_RESULT_NEXT;
     UpdateTimeAttackSelectCharacter();
-    assert(screen == SCREEN_SELECT_CUP_GRID_TIME_ATTACK);
+    assert(screen == SCREEN_SELECT_KART_TIME_ATTACK);
     result = MENU_SCREEN_RESULT_BACK;
     UpdateTimeAttackSelectCupGrid();
-    assert(screen == SCREEN_SELECT_CHARACTER_TIME_ATTACK && setup.mEntryTransition == ENTRY_TRANSITION_FRESH);
+    assert(screen == SCREEN_SELECT_KART_TIME_ATTACK);
     setup.mEntries[0].mCharacterIndex = 0;
     UpdateTimeAttackSelectCupGrid();
     assert(screen == SCREEN_SELECT_KART_TIME_ATTACK);

@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #if defined(PORT_SWITCH) || defined(__SWITCH__)
 #include <stdatomic.h>
+#include "switch/controls.h"
 #endif
 
 #ifdef __cplusplus
@@ -105,6 +106,10 @@ typedef struct PortInput {
     uint16_t speed_percent;
     uint8_t player_size_percent, cpu_size_percent;
     bool kart_bounce, first_person;
+    // Snapshot the controller configuration with the input under s_input_lock.
+    bool poll_race, auto_accel, swap_shoulders, turbo_enabled;
+    uint16_t blocked_buttons;
+    SwitchBindings bindings;
 #endif
 } PortInput;
 void port_input_set(const PortInput *in);

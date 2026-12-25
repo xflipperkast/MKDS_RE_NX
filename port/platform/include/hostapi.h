@@ -22,6 +22,8 @@ __attribute__((noreturn)) void hapi_abort(void);
 
 uint64_t hapi_now_ns(void); // monotonic
 void hapi_sleep_ns(uint64_t ns);
+struct PortInput;
+void hapi_refresh_input(struct PortInput *input);
 void hapi_local_time(HostTime *out);
 
 void *hapi_mutex_new(void);

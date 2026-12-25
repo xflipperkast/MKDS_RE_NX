@@ -57,16 +57,20 @@ static void capture(FrameSnapshot *f) {
     extern int port_race_driving(void); // decomp Main/Race/race.c
     f->driving = f->scene == 2 && port_race_driving();
 #ifdef PORT_SWITCH
+    extern int port_switch_roster_page(void);
+    extern int port_switch_battle_skin(void);
     extern int port_switch_shy_guy_pick(void);
     extern void port_switch_shy_guy_portrait(SwitchShyGuyPortrait *portrait);
     extern unsigned int port_switch_race_lap(void);
     extern void port_switch_speedometer(SwitchSpeedometer *speedometer);
     f->shy_guy_pick = f->scene == 1 ? port_switch_shy_guy_pick() : SWITCH_SHY_GUY_UNAVAILABLE;
+    f->roster_page = f->scene == 1 ? port_switch_roster_page() : -1;
+    f->battle_skin = f->roster_page >= 0 ? port_switch_battle_skin() : -1;
     f->race_lap = f->scene == 2 ? port_switch_race_lap() : 0;
     if (f->driving) port_switch_speedometer(&f->speedometer);
     f->item_slot_clip = f->scene == 2 ? g_switch_uploaded_item_slot_clip : (SwitchItemSlotClip) {0};
     if (f->shy_guy_pick != SWITCH_SHY_GUY_UNAVAILABLE) port_switch_shy_guy_portrait(&f->shy_guy_portrait);
-    if (f->scene == 2 && g_switch_mod_kind == SWITCH_MOD_CTGP_NITRO_110) {
+    if (f->scene == 2 && (g_switch_mod_kind == SWITCH_MOD_CTGP_NITRO_110 || g_switch_mod_kind == SWITCH_MOD_NONE)) {
         memcpy(f->ctgp_icon_palettes, g_switch_ctgp_icon_palettes, sizeof(f->ctgp_icon_palettes));
     } else {
         memset(f->ctgp_icon_palettes, 0, sizeof(f->ctgp_icon_palettes));
@@ -117,6 +121,7 @@ static void update_input_registers(void) {
     PortInput in;
     port_input_get(&in);
 #ifdef PORT_SWITCH
+    if (in.poll_race) hapi_refresh_input(&in);
     g_switch_cheat_input = in.cheats;
     g_switch_item_override = in.item_override;
     g_switch_refill_item = in.refill_item;

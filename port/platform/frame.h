@@ -21,6 +21,8 @@ typedef struct FrameSnapshot {
     uint8_t driving;             // the player drives a race (after the countdown, before the goal; not a demo)
     uint8_t net;                 // the wireless unit is on (local or online play: its menus can ask for A)
 #if defined(PORT_SWITCH) || defined(__SWITCH__)
+    int8_t roster_page;
+    int8_t battle_skin;
     uint8_t shy_guy_pick;
     uint8_t race_lap;
     SwitchSpeedometer speedometer;

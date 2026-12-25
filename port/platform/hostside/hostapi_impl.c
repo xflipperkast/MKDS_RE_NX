@@ -21,6 +21,15 @@
 // Only the low half of pointer arguments is defined by the guest ABI.
 #define GUEST_PTR(p) ((void *) (uintptr_t) (uint32_t) (uintptr_t) (p))
 
+void hapi_refresh_input(PortInput *input) {
+#ifdef __SWITCH__
+    extern void switch_refresh_input(PortInput *input);
+    switch_refresh_input(GUEST_PTR(input));
+#else
+    (void) input;
+#endif
+}
+
 void hapi_log(const char *line) {
 #ifdef __SWITCH__
     extern void switch_log_line(const char *line);

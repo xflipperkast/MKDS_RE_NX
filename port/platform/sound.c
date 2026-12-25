@@ -970,6 +970,43 @@ static void output_effect(float *l, float *r, int rate) {
     }
 }
 
+#ifdef PORT_SWITCH
+#include "roster.h"
+#if PORT_SWITCH_PLAYER == 1
+typedef struct { unsigned start, length; } VoiceClip;
+#include "roster_pcm.inc"
+static VoiceClip currentVoice;
+static double voicePosition;
+
+// Called under the same mixer lock as the DS channels.
+static float roster_sample(int rate) {
+    unsigned i = (unsigned)voicePosition;
+    if (i >= currentVoice.length) return 0;
+    const signed char *samples = (const signed char *)voicePCM + currentVoice.start;
+    float a = samples[i], b = i+1 < currentVoice.length ? samples[i+1] : 0;
+    float sample = a + (b-a) * (voicePosition-i);
+    voicePosition += 16000.0 / rate;
+    return sample * 82.0f * (s_master_volume / 127.0f);
+}
+#endif
+
+int port_roster_voice(unsigned driver, unsigned event) {
+#if PORT_SWITCH_PLAYER == 1
+    static const unsigned char byEvent[] = {2,3,4,5,5,6,6,7,8,9,10,11,9,11,0,1};
+    if (driver >= 18 || event >= sizeof(byEvent)) return 0;
+    VoiceClip clip = voiceClips[driver][byEvent[event]];
+    if (!clip.length) return 0;
+    snd_lock();
+    currentVoice = clip;
+    voicePosition = 0;
+    hapi_mutex_unlock(s_lock);
+    return 1;
+#else
+    return 0;
+#endif
+}
+#endif
+
 void port_snd_render(int16_t *out, int frames, int rate) {
 #ifdef PORT_SWITCH
     if (!atomic_load_explicit(&s_lock, memory_order_acquire)) {
@@ -1014,6 +1051,11 @@ void port_snd_render(int16_t *out, int frames, int rate) {
                 }
             }
         }
+#if defined(PORT_SWITCH) && PORT_SWITCH_PLAYER == 1
+        float voice = roster_sample(rate) * effects_gain;
+        l += voice;
+        r += voice;
+#endif
         output_effect(&l, &r, rate);
         out[n * 2] = (int16_t) (l > 32767 ? 32767 : l < -32768 ? -32768 : l);
         out[n * 2 + 1] = (int16_t) (r > 32767 ? 32767 : r < -32768 ? -32768 : r);
